@@ -1,0 +1,6 @@
+# dsh-shouyi phase 1
+# Not mounted in the live profile.
+- id: dsh-shouyi
+  name: dsh-shouyi
+  config:
+    enabled: false

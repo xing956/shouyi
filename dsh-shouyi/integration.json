@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "internal": ["shouyi", "context", "memory", "style", "grill", "heartbeat", "token-dash", "douyin-watch", "douyin-browser", "bili", "video-storyboard", "watch-together", "free-model", "remote", "agent-message", "agent-pet", "whale-widget", "xiaomi-tts", "budget-guard", "meow-smooth", "notes-context", "persona-dafeiyu"],
+  "core": [],
+  "independent": [],
+  "readOnly": [],
+  "excluded": ["qq-memory", "qq-relay", "mino-aurabot", "memory-cards"],
+  "pending": [],
+  "policy": { "externalActionsDefault": "deny", "archiveAlwaysOn": true }
+}

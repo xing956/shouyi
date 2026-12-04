@@ -1,0 +1,21 @@
+# Local/runtime data
+backups/
+staging/
+*.sqlite
+*.sqlite-*
+*.jsonl
+*.bak
+*.bak-*
+# Local generated evidence and machine-specific state
+accelerated-observation-*.json
+acceptance-matrix-*.json
+cutover-manifest-*.json
+delection-manifest-*.json
+memory-persistence-proof.json
+release-diff-*.json
+observation-*.jsonl
+pending-observation-*.jsonl
+# Secrets and local environment
+.env
+.env.*
+credentials*
