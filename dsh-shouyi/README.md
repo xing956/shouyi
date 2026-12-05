@@ -1,6 +1,6 @@
 # dsh-shouyi
 
-`dsh-shouyi` is the single local plugin mounted in the desktop DSH profile. It keeps the subject identity stable across sessions and groups archive, active memory, autonomous life, local computer/browser/video adapters, learning, connectors, budget, console, and policy in one entry point.
+`dsh-shouyi` is the single local plugin mounted in the desktop DSH profile. It keeps the subject identity stable across sessions and groups the brain memory adapter, atomic hand adapter, local heartbeat, archive, active memory, autonomous life, local computer/browser/video adapters, learning, connectors, budget, console, and policy in one entry point.
 
 ## Runtime behavior
 
@@ -19,12 +19,16 @@
 - Context strategy follows energy level. Low power uses aggressive lossy compression and short previews. Medium power balances recall and cost. High power keeps all relevant supplied material and avoids lossy folding. Extreme power uses the largest budget and most complete recon.
 - Codebase recon also reads Git history when the workspace is a repository, reporting recent commits, contributors, recently changed files, and change hotspots.
 - Budget accounting keeps one shared quota while splitting gross spending into `living` and `work`. Reimbursements are recorded separately, so living net cost is visible without changing the shared quota total.
+- Brain memory uses the existing `active-memory.json` and `archive.sqlite` stores for salience decay, shallow renewal or promotion, reversible trash, raw archive search, JSON backups, persona history, and append-only emotion records.
+- `shouyi_hand_action` accepts one bounded action at a time and returns evidence. `shouyi_heartbeat_control` is disabled and paused by default, uses local Ollama when enabled, fails closed, and never calls hand actions directly.
+- System-prompt injection remains disabled. Context tools stay available on demand.
 
 ## Main tools
 
 | Group | Tools |
 |---|---|
-| Archive and memory | `shouyi_archive_append`, `shouyi_archive_search`, `shouyi_memory_put`, `shouyi_memory_recall`, `shouyi_memory_decay`, `shouyi_memory_list` |
+| Brain core and legacy memory | `shouyi_brain_memory`, `shouyi_archive_append`, `shouyi_archive_search`, `shouyi_memory_put`, `shouyi_memory_recall`, `shouyi_memory_decay`, `shouyi_memory_list` |
+| Hand and heartbeat | `shouyi_hand_action`, `shouyi_heartbeat_control` |
 | Life and learning | `shouyi_life_choose`, `shouyi_life_finish`, `shouyi_autonomy_tick`, `shouyi_learning_record`, `shouyi_life_state` |
 | Computer and browser | `shouyi_check_action`, `shouyi_desktop_execute`, `shouyi_browser_execute`, `shouyi_video_observe` |
 | Context engineering | `shouyi_context_build`, `shouyi_workspace_search`, `shouyi_workspace_recon`, `shouyi_skill_select`, `shouyi_context_status` |
@@ -45,4 +49,4 @@ The active profile contains only the base/web bundles and `dsh-shouyi`. The pre-
 
 ## Verification
 
-The local suite currently has 50 passing tests. It covers persistence, malformed-data repair, FTS fallback, multi-term memory recall, shared living/work budget accounting, budget persistence, desktop CLI argument mapping, browser plan validation, connector switches, console updates, autonomy, energy-specific context strategies, bounded context packs, filesystem containment, codebase recon caching and Git history, and progressive skill selection.
+The local suite currently has 85 passing tests. It covers persistence, malformed-data repair, FTS fallback, multi-term memory recall, shared living/work budget accounting, budget persistence, desktop CLI argument mapping, browser plan validation, connector switches, console updates, autonomy, energy-specific context strategies, bounded context packs, filesystem containment, codebase recon caching and Git history, and progressive skill selection.

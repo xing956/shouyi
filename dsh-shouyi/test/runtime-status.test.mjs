@@ -22,6 +22,6 @@ test('runtime status is valid JSON after plugin registration', () => {
   apply(ctx, { enabled: true, statusPath, coreOnly: true, archivePath: join(root, 'archive.sqlite'), activePath: join(root, 'active.json'), featurePath: join(root, 'features.json'), profilePath: root })
   const status = JSON.parse(readFileSync(statusPath, 'utf8'))
   assert.equal(status.phase, 'registered')
-  assert.equal(status.registeredTools, 8)
-  assert.equal(names.length, 8)
+  assert.equal(status.registeredTools, 11)
+  assert.equal(names.length, 11)
 })

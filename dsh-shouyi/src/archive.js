@@ -48,16 +48,33 @@ export function appendMessage(db, message) {
   return { eventId, inserted: Boolean(result.changes), sha256: hash }
 }
 
-export function searchMessages(db, query, limit = 20) {
+export function searchMessages(db, query, limitOrOptions = 20) {
+  const options = limitOrOptions && typeof limitOrOptions === 'object' ? limitOrOptions : { limit: limitOrOptions }
   const q = String(query ?? '').trim()
   if (!q) return []
-  const cap = Math.max(1, Math.min(100, Number(limit) || 20))
+  const cap = Math.max(1, Math.min(100, Number(options.limit) || 20))
   const shortCjk = [...q].some((x) => /\p{Script=Han}/u.test(x)) && [...q].length < 3
+  const filters = []
+  const values = []
+  const from = Date.parse(options.from ?? '')
+  const to = Date.parse(options.to ?? '')
+  if (Number.isFinite(from)) { filters.push('m.created_at >= ?'); values.push(new Date(from).toISOString()) }
+  if (Number.isFinite(to)) { filters.push('m.created_at <= ?'); values.push(new Date(to).toISOString()) }
+  const suffix = filters.length ? ' AND ' + filters.join(' AND ') : ''
   try {
-    const results = shortCjk ? db.prepare(`SELECT id,event_id as eventId,session_id as sessionId,role,body,created_at as createdAt,source FROM messages WHERE body LIKE ? ORDER BY id DESC LIMIT ?`).all(`%${q}%`, cap) : db.prepare(`SELECT m.id,m.event_id as eventId,m.session_id as sessionId,m.role,m.body,m.created_at as createdAt,m.source FROM messages_fts f JOIN messages m ON m.id=f.rowid WHERE messages_fts MATCH ? ORDER BY m.id DESC LIMIT ?`).all(q, cap)
-    Object.defineProperty(results, 'searchPath', { value: shortCjk ? 'like' : 'fts', enumerable: false }); return results
+    let results
+    if (shortCjk) {
+      results = db.prepare('SELECT m.id,m.event_id as eventId,m.session_id as sessionId,m.role,m.body,m.created_at as createdAt,m.source FROM messages m WHERE m.body LIKE ?' + suffix + ' ORDER BY m.id DESC LIMIT ?').all('%' + q + '%', ...values, cap)
+      Object.defineProperty(results, 'searchPath', { value: 'like', enumerable: false })
+      return results
+    }
+    results = db.prepare('SELECT m.id,m.event_id as eventId,m.session_id as sessionId,m.role,m.body,m.created_at as createdAt,m.source FROM messages_fts f JOIN messages m ON m.id=f.rowid WHERE messages_fts MATCH ?' + suffix + ' ORDER BY m.id DESC LIMIT ?').all(q, ...values, cap)
+    Object.defineProperty(results, 'searchPath', { value: 'fts', enumerable: false })
+    return results
   } catch {
-    const results = db.prepare(`SELECT id,event_id as eventId,session_id as sessionId,role,body,created_at as createdAt,source FROM messages WHERE body LIKE ? ORDER BY id DESC LIMIT ?`).all(`%${q}%`, cap); Object.defineProperty(results, 'searchPath', { value: 'like-fallback', enumerable: false }); return results
+    const results = db.prepare('SELECT m.id,m.event_id as eventId,m.session_id as sessionId,m.role,m.body,m.created_at as createdAt,m.source FROM messages m WHERE m.body LIKE ?' + suffix + ' ORDER BY m.id DESC LIMIT ?').all('%' + q + '%', ...values, cap)
+    Object.defineProperty(results, 'searchPath', { value: 'like-fallback', enumerable: false })
+    return results
   }
 }
 

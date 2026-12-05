@@ -28,7 +28,7 @@ test('plugin entry registers and executes core runtime tools', async () => {
     logger: { warn: () => {} }
   }
   apply(ctx, { enabled: true, coreOnly: false, archivePath: join(root, 'archive.sqlite'), activePath: join(root, 'active.json'), autonomyPath: join(root, 'autonomy.json'), policyPath: join(root, 'policy.json'), featurePath: join(root, 'features.json'), profilePath: root, videoBinary: 'ffmpeg', desktopBinary: 'agent-desktop' })
-  assert.equal(defs.size, 43)
+  assert.equal(defs.size, 46)
   for (const [name, definition] of defs) {
     for (const [key, spec] of Object.entries(definition.parameters ?? {})) assertValueSchema(spec, `${name}.parameters.${key}`)
     assert.ok(['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'].includes(definition.output?.schema?.type), `${name}.output.schema.type`)

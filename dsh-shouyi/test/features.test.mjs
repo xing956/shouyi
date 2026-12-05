@@ -10,7 +10,7 @@ test('feature switches persist independently', () => {
   assert.equal(initial.vision, false)
   assert.equal(initial.life, false)
   assert.equal(initial.connectors, false)
-  assert.equal(initial.context, false)
+  assert.equal(initial.context, true)
   const changed = setFeature(file, 'vision', false)
   assert.equal(changed.vision, false)
   assert.equal(readFeatures(file).memory, true)

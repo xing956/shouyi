@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, appendFileSync } from 'node:fs'
 import { openArchive, appendMessage, searchMessages, archiveHealth } from './src/archive.js'
 import { putActive, listActive, activeHealth, recallMemory, decayMemory, loadActive } from './src/active.js'
 import { inspectModules } from './src/modules.js'
@@ -27,9 +27,13 @@ import { importMemorySources } from './src/memory-import.js'
 import { bufferMemory, listPending, reviewMemory } from './src/memory-buffer.js'
 import { recordOutcome, expression } from './src/outcomes.js'
 import { discoverLegacySources } from './src/legacy-sources.js'
+import { createBrainMemory } from './src/brain/brain-memory.js'
+import { createHandAction } from './src/brain/hand-action.js'
+import { createHeartbeat } from './src/brain/heartbeat.js'
+import { appendEmotion } from './src/brain/emotion.js'
 
 export const name = 'dsh-shouyi'
-export const inject = ['tools', 'systemPrompt']
+export const inject = ['tools']
 const lifeState = { paused: false, energy: 'medium', interests: [], recent: [] }
 const budgetState = createBudget({ monthlyTokens: 100000, level: 'medium' })
 const identityPath = join(homedir(), '.dsh', 'shouyi', 'identity.json')
@@ -135,6 +139,39 @@ function applyInner(ctx, rawConfig, dumpCrash) {
   const featureGuard = (name) => { if (features[name] === false) throw new Error(`feature disabled: ${name}`) }
   const consoleServers = []
   const contextStats = { builds: 0, estimatedTokens: 0, lastBuildAt: null }
+  const emotionPath = config.emotionPath ?? join(homedir(), '.dsh', 'shouyi', 'emotion-ledger.jsonl')
+  const brainMemory = createBrainMemory({
+    activePath: config.activePath,
+    archivePath: config.archivePath,
+    backupPath: config.backupPath ?? join(homedir(), '.dsh', 'shouyi', 'brain-backup.json'),
+    personaPath: config.personaPath ?? join(homedir(), '.dsh', 'soul-md', 'persona.md'),
+    emotionPath,
+  })
+  const outcomePath = config.outcomePath ?? join(homedir(), '.dsh', 'shouyi', 'outcomes.json')
+  const handAction = createHandAction({
+    desktopRunner,
+    browserRunner,
+    videoRunner,
+    getPolicy: () => readPolicy(config.policyPath),
+    recordOutcome: (entry) => {
+      recordOutcome(outcomePath, entry)
+      appendEmotion(emotionPath, entry)
+    },
+  })
+  const heartbeatLedgerPath = config.heartbeatLedgerPath ?? join(homedir(), '.dsh', 'shouyi', 'heartbeat.jsonl')
+  const recordHeartbeat = (entry) => {
+    mkdirSync(join(heartbeatLedgerPath, '..'), { recursive: true })
+    appendFileSync(heartbeatLedgerPath, JSON.stringify(entry) + '\n', 'utf8')
+  }
+  const heartbeat = createHeartbeat({
+    enabled: config.heartbeatEnabled === true,
+    paused: config.heartbeatEnabled !== true,
+    intervalMs: config.heartbeatIntervalMs,
+    model: config.heartbeatModel,
+    recordLedger: recordHeartbeat,
+    collectSignals: config.heartbeatSignals,
+    wake: config.wakeBrain,
+  })
   // 2026-12-05：关掉 systemPrompt 注入。
   // 现象：插件开启后消息发不出去，关掉才能发。
   // 插件每轮只做两件事——往 system prompt 塞内容、让工具列表多 8 个。
@@ -213,11 +250,14 @@ function applyInner(ctx, rawConfig, dumpCrash) {
     { name: 'shouyi_memory_decay', description: 'Forget low-confidence active memories while preserving their history.', parameters: { type: 'object', properties: {} }, output: output({ type: 'object' }), execute: () => { featureGuard('memory'); return decayMemory(config.activePath) } },
     { name: 'shouyi_memory_list', description: 'List active memory items, optionally filtered.', parameters: { type: 'object', properties: { query: { type: 'string' } } }, output: output({ type: 'array' }), execute: (input) => { featureGuard('memory'); return listActive(config.activePath, input?.query) } },
     { name: 'shouyi_health', description: 'Return Shouyi archive and active-memory health.', parameters: { type: 'object', properties: {} }, output: output({ type: 'object' }), isConcurrencySafe: () => true, execute: () => ({ archive: archiveHealth(db), active: activeHealth(config.activePath), activeMemory: config.activeMemory }) },
+    { name: 'shouyi_brain_memory', description: 'Read or update the Shouyi brain memory through the existing archive and active-memory stores.', parameters: { type: 'object', properties: { operation: { type: 'string', enum: ['remember', 'search', 'list', 'shallow_list', 'promote', 'archive_append', 'archive_search', 'renew', 'decay', 'trash', 'restore', 'purge_trash', 'backup_plan', 'backup_apply', 'persona_write', 'persona_history', 'persona_diff', 'persona_restore', 'ledger_status', 'ledger_append', 'ledger_reset', 'status'] }, payload: { type: 'object', additionalProperties: true } }, required: ['operation'] }, output: output({ type: 'object', additionalProperties: true }), execute: (input) => brainMemory(input) },
+    { name: 'shouyi_hand_action', description: 'Execute exactly one atomic video, browser, or desktop action and return evidence.', parameters: { type: 'object', properties: { kind: { type: 'string', enum: ['video_frame', 'video_audio', 'browser_snapshot', 'browser_open', 'browser_reload', 'desktop_snapshot', 'desktop_click', 'desktop_type', 'desktop_press', 'clipboard_set'] }, payload: { type: 'object', additionalProperties: true } }, required: ['kind'] }, output: output({ type: 'object', additionalProperties: true }), execute: (input) => handAction(input) },
+    { name: 'shouyi_heartbeat_control', description: 'Inspect, pause, resume, or manually tick the local silent heartbeat gate.', parameters: { type: 'object', properties: { operation: { type: 'string', enum: ['status', 'tick', 'pause', 'resume', 'start', 'stop', 'enable', 'disable'] }, signals: { type: 'object', additionalProperties: true } }, required: ['operation'] }, output: output({ type: 'object', additionalProperties: true }), execute: async (input) => { const operation = String(input?.operation ?? 'status'); if (operation === 'status') return heartbeat.status(); if (operation === 'tick') return heartbeat.manualTick(input?.signals); if (operation === 'pause') return heartbeat.pause(); if (operation === 'resume') return heartbeat.resume(); if (operation === 'start') return heartbeat.start(); if (operation === 'stop') return heartbeat.stop(); if (operation === 'enable') return heartbeat.enable(); if (operation === 'disable') return heartbeat.disable(); throw new Error(`unsupported heartbeat operation: ${operation}`) } },
   ]
   const modules = { ...features, ...(config.modules ?? {}) }
   const groups = { memory: /_memory_/, archive: /_archive_/, budget: /_budget_|_energy_/, life: /_life_|_autonomy_/, learning: /_learning_/, computer: /_check_action|_desktop_/, browser: /_browser_/, vision: /_video_/, connectors: /_connector_/, console: /_console_/, context: /_context_|_workspace_|_skill_/ }
   const coreOnly = config.coreOnly ?? true
-  const core = new Set(['shouyi_archive_search', 'shouyi_archive_append', 'shouyi_memory_recall', 'shouyi_memory_list', 'shouyi_context_build', 'shouyi_identity', 'shouyi_policy', 'shouyi_health'])
+  const core = new Set(['shouyi_archive_search', 'shouyi_archive_append', 'shouyi_memory_recall', 'shouyi_memory_list', 'shouyi_context_build', 'shouyi_identity', 'shouyi_policy', 'shouyi_health', 'shouyi_brain_memory', 'shouyi_hand_action', 'shouyi_heartbeat_control'])
   const activeDefs = defs.filter((definition) => { const group = Object.entries(groups).find(([, pattern]) => pattern.test(definition.name))?.[0]; if (coreOnly && !core.has(definition.name)) return false; return !group || modules[group] !== false })
   // 诊断：把第一个工具定义的实际形状落盘，供事后核对。
   try {
@@ -248,7 +288,7 @@ function applyInner(ctx, rawConfig, dumpCrash) {
     throw error
   }
   writeStatus({ phase: 'registered', registeredTools: activeDefs.length, toolNames: activeDefs.map((x) => x.name) })
-  if (typeof ctx.effect === 'function') ctx.effect(() => () => { for (const dispose of disposers) dispose(); for (const server of consoleServers) server.close() })
+  if (typeof ctx.effect === 'function') ctx.effect(() => () => { heartbeat.stop(); for (const dispose of disposers) dispose(); for (const server of consoleServers) server.close() })
 }
 
 
