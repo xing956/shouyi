@@ -53,4 +53,4 @@ The active profile contains only the base/web bundles and `dsh-shouyi`. The pre-
 
 ## Verification
 
-The local suite currently has 101 passing tests. It covers persistence, malformed-data repair, FTS fallback, multi-term memory recall, shared living/work budget accounting, budget persistence, desktop CLI argument mapping, browser plan validation, connector switches, console updates, autonomy, energy-specific context strategies, bounded context packs, filesystem containment, codebase recon caching and Git history, and progressive skill selection.
+The local suite currently has 103 passing tests. It covers persistence, malformed-data repair, FTS fallback, multi-term memory recall, shared living/work budget accounting, budget persistence, desktop CLI argument mapping, browser plan validation, connector switches, console updates, autonomy, energy-specific context strategies, bounded context packs, filesystem containment, codebase recon caching and Git history, and progressive skill selection.

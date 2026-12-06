@@ -112,9 +112,11 @@ function timeoutError() {
   return error
 }
 
-async function withTimeout(task, timeoutMs, controller) {
+async function withTimeout(task, timeoutMs, controller, onSettled) {
   let timer
   let timedOut = false
+  const taskPromise = Promise.resolve().then(task)
+  if (typeof onSettled === 'function') taskPromise.then(onSettled, onSettled)
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
       timedOut = true
@@ -123,7 +125,7 @@ async function withTimeout(task, timeoutMs, controller) {
     }, timeoutMs)
   })
   try {
-    return await Promise.race([Promise.resolve().then(task), timeout])
+    return await Promise.race([taskPromise, timeout])
   } catch (error) {
     if (timedOut) throw timeoutError()
     throw error
@@ -166,6 +168,7 @@ export function createHeartbeat(options = {}) {
     lastDecision: null,
     daily: new Map(),
     positiveSignals: new Map(),
+    pendingRequests: 0,
   }
 
   const currentDate = () => asDate(now())
@@ -237,12 +240,16 @@ export function createHeartbeat(options = {}) {
           const controller = typeof AbortController === 'function' ? new AbortController() : null
           let response
           try {
+            state.pendingRequests += 1
             response = await withTimeout(() => fetchImpl(ollamaUrl, {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ model, prompt, stream: false }),
               ...(controller ? { signal: controller.signal } : {}),
-            }), timeoutMs, controller)
+            }), timeoutMs, controller, () => {
+              state.pendingRequests = Math.max(0, state.pendingRequests - 1)
+              if (!state.pendingRequests) state.inFlight = false
+            })
           } catch (error) {
             reason = error?.code === 'HEARTBEAT_TIMEOUT' ? 'ollama-timeout' : 'ollama-unavailable'
             result = { status: 'silent', reason, output }
@@ -254,7 +261,11 @@ export function createHeartbeat(options = {}) {
           if (!result) {
             let body
             try {
-              body = await withTimeout(() => response.json(), timeoutMs, controller)
+              state.pendingRequests += 1
+              body = await withTimeout(() => response.json(), timeoutMs, controller, () => {
+                state.pendingRequests = Math.max(0, state.pendingRequests - 1)
+                if (!state.pendingRequests) state.inFlight = false
+              })
             } catch (error) {
               reason = error?.code === 'HEARTBEAT_TIMEOUT' ? 'ollama-timeout' : 'invalid-decision'
               result = { status: 'silent', reason, output }
@@ -310,7 +321,7 @@ export function createHeartbeat(options = {}) {
       durationMs: Math.max(0, currentDate().getTime() - startedMs),
       daily: { ...daily },
     })
-    state.inFlight = false
+    if (!state.pendingRequests) state.inFlight = false
     return result ?? { status: 'silent', reason, output }
   }
 

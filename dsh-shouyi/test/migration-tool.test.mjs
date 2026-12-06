@@ -120,7 +120,18 @@ test('creates a separate SQLite analysis copy', () => {
   const copy = createSqliteAnalysisCopy(f.archive, join(f.root, 'analysis'))
   assert.equal(existsSync(copy.path), true)
   assert.equal(copy.source, f.archive)
-  assert.ok(['vacuum-into', 'raw-file-set'].includes(copy.strategy))
+  assert.equal(copy.ok, true)
+  assert.equal(copy.strategy, 'vacuum-into')
+  rmSync(f.root, { recursive: true, force: true })
+})
+
+test('reports an unavailable SQLite analysis copy instead of an unsafe raw fallback', () => {
+  const f = fixture()
+  const missing = join(f.root, 'missing.sqlite')
+  const copy = createSqliteAnalysisCopy(missing, join(f.root, 'analysis-missing'))
+  assert.equal(copy.ok, false)
+  assert.equal(copy.strategy, 'unavailable')
+  assert.equal(copy.path, null)
   rmSync(f.root, { recursive: true, force: true })
 })
 

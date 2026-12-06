@@ -192,3 +192,20 @@ test('heartbeat suppresses ticks during configured quiet hours', async () => {
   assert.deepEqual(await heartbeat.tick({ key: 'quiet' }), { status: 'silent', reason: 'quiet-hours', output: '' })
   assert.equal(calls, 0)
 })
+
+
+test('heartbeat keeps the single-flight lock until a timed-out request settles', async () => {
+  let release
+  const pending = new Promise((resolve) => { release = resolve })
+  const heartbeat = createHeartbeat({
+    timeoutMs: 5,
+    fetchImpl: async () => pending,
+  })
+  const first = await heartbeat.tick({ value: 'slow' })
+  assert.deepEqual(first, { status: 'silent', reason: 'ollama-timeout', output: '' })
+  assert.equal(heartbeat.status().inFlight, true)
+  assert.deepEqual(await heartbeat.tick({ value: 'next' }), { status: 'in-flight', reason: 'already-running', output: '' })
+  release({ ok: true, async json() { return { response: '{"shouldSpeak":false,"reason":"settled"}' } } })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(heartbeat.status().inFlight, false)
+})

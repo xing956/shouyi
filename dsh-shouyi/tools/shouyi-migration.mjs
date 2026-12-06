@@ -266,12 +266,10 @@ export function createSqliteAnalysisCopy(source, outputDir) {
     const escaped = path.replaceAll("'", "''")
     db.exec(`VACUUM INTO '${escaped}'`)
     db.close()
-    return { source, path, strategy: 'vacuum-into' }
-  } catch {
+    return { ok: true, source, path, strategy: 'vacuum-into' }
+  } catch (error) {
     try { db?.close() } catch {}
-    copyFileSync(source, path)
-    for (const suffix of ['-wal', '-shm']) if (existsSync(source + suffix)) copyFileSync(source + suffix, path + suffix)
-    return { source, path, strategy: 'raw-file-set' }
+    return { ok: false, source, path: null, strategy: 'unavailable', error: String(error?.message ?? error) }
   }
 }
 
