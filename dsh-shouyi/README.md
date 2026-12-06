@@ -21,11 +21,12 @@
 - Budget accounting keeps one shared quota while splitting gross spending into `living` and `work`. Reimbursements are recorded separately, so living net cost is visible without changing the shared quota total.
 - Brain memory uses the existing `active-memory.json` and `archive.sqlite` stores for salience decay, shallow renewal or promotion, reversible trash, raw archive search, JSON backups, persona history, and append-only emotion records.
 - `shouyi_hand_action` accepts one bounded action at a time and returns evidence. `shouyi_heartbeat_control` is disabled and paused by default, uses local Ollama when enabled, fails closed, and never calls hand actions directly.
-- System-prompt injection remains disabled. Context tools stay available on demand.
+- System-prompt memory injection is agent-scoped and read-only. Each assembly combines filtered recent user/assistant archive messages with durable active memory, emits `name: shouyi:memory` using `text` and `interpolate: false`, and stays within an 800-character block. Missing prompt services leave tools available.
 - Brain search defaults to active memory and supports explicit archive or all scopes with time, source, limit, and trace fields.
 - Emotion ledger reconciliation treats `emotion-ledger.jsonl` as the source for derived state and reports differences against the compatibility `outcomes.json` mirror.
 - Heartbeat protection includes a ten-second local request timeout, signal cooldown, daily positive-decision cap, optional quiet hours, and daily counters.
 - `tools/shouyi-migration.mjs` provides read-only inventory, dry-run, timestamped backup, and hash verification without importing or deleting source data.
+- `tools/conscious-migration-acceptance.mjs` runs an isolated dual-source prompt check without touching the desktop profile.
 
 ## Main tools
 
@@ -49,8 +50,8 @@
 - Feature switches `%USERPROFILE%\\.dsh\\shouyi\\features.json`
 - Policy `%USERPROFILE%\\.dsh\\shouyi\\policy.json`
 
-The active profile contains only the base/web bundles and `dsh-shouyi`. The pre-switch profile and old plugin sources are stored under the rewrite backup directory for rollback.
+The isolated acceptance profile mounts only the base/web bundles, local Ollama route, and `dsh-shouyi`. Desktop live profile composition is verified from its current patch and runtime registry before any cutover.
 
 ## Verification
 
-The local suite currently has 103 passing tests. It covers persistence, malformed-data repair, FTS fallback, multi-term memory recall, shared living/work budget accounting, budget persistence, desktop CLI argument mapping, browser plan validation, connector switches, console updates, autonomy, energy-specific context strategies, bounded context packs, filesystem containment, codebase recon caching and Git history, and progressive skill selection.
+The local suite currently has 110 passing tests. It covers persistence, malformed-data repair, FTS fallback, recent archive filtering, dual-source prompt formatting, agent-scoped prompt wiring, isolated conscious-migration acceptance, multi-term memory recall, shared living/work budget accounting, budget persistence, desktop CLI argument mapping, browser plan validation, connector switches, console updates, autonomy, energy-specific context strategies, bounded context packs, filesystem containment, codebase recon caching and Git history, and progressive skill selection.

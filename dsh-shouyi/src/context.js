@@ -22,6 +22,66 @@ function terms(query) { return String(query ?? '').toLowerCase().match(/[\p{L}\p
 function relevance(text, queryTerms) { return queryTerms.reduce((score, term) => score + (text.toLowerCase().includes(term) ? 1 : 0), 0) }
 function normalize(value) { return String(value ?? '').replace(/\s+/g, ' ').trim() }
 
+function dateLabel(value) {
+  const time = Date.parse(value ?? '')
+  return Number.isFinite(time) ? new Date(time).toISOString().slice(5, 10) : ''
+}
+
+function durableScore(item) {
+  return [Number(item.importance ?? 0), Number(item.salience ?? 0), Number(item.confidence ?? 0.5)]
+}
+
+function compareDurable(a, b) {
+  const aScore = durableScore(a); const bScore = durableScore(b)
+  for (let index = 0; index < aScore.length; index += 1) {
+    if (bScore[index] !== aScore[index]) return bScore[index] - aScore[index]
+  }
+  return (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0) || String(a.key ?? '').localeCompare(String(b.key ?? ''))
+}
+
+function renderPromptBlock(title, lines, budget) {
+  if (!lines.length || budget <= title.length) return ''
+  let block = title
+  for (const line of lines) {
+    const prefix = `${block}\n- `
+    const remaining = budget - prefix.length
+    if (remaining <= 0) break
+    const clipped = line.slice(0, remaining)
+    if (!clipped) break
+    block = prefix + clipped
+    if (clipped.length < line.length) break
+  }
+  return block
+}
+
+export function formatMemoryForPrompt(input = {}, options = {}) {
+  const maxChars = Math.max(0, Math.floor(Number(options.maxChars ?? 800)))
+  if (maxChars <= 0) return ''
+  const recent = Array.isArray(input.recent) ? [...input.recent]
+    .map((item) => ({ ...item, body: normalize(item?.body ?? item?.text) }))
+    .filter((item) => item.body)
+    .sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0) || String(a.eventId ?? '').localeCompare(String(b.eventId ?? '')))
+    .map((item) => `${dateLabel(item.createdAt)} ${item.role === 'user' ? '用户' : '守一'}：${item.body}`.trim())
+    : []
+  const durable = Array.isArray(input.durable) ? [...input.durable]
+    .map((item) => ({ ...item, value: normalize(item?.value) }))
+    .filter((item) => item.value)
+    .sort(compareDurable)
+    .map((item) => item.value)
+    : []
+  const marker = options.marker === false ? '' : '【shouyi 记忆·'
+  const sections = []
+  if (recent.length) sections.push({ title: marker ? `${marker}最近】` : '最近', lines: recent })
+  if (durable.length) sections.push({ title: marker ? `${marker}沉淀】` : '沉淀', lines: durable })
+  if (!sections.length) return ''
+  const separatorChars = Math.max(0, (sections.length - 1) * 2)
+  const budgets = sections.length === 1
+    ? [maxChars]
+    : [Math.floor((maxChars - separatorChars) / 2), maxChars - separatorChars - Math.floor((maxChars - separatorChars) / 2)]
+  const blocks = sections.map((section, index) => renderPromptBlock(section.title, section.lines, budgets[index])).filter(Boolean)
+  return blocks.join('\n\n').slice(0, maxChars)
+}
+
 export function buildContextPack(input = {}) {
   const policy = contextPolicy(input.energyLevel)
   const requestedBudget = Number(input.tokenBudget)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildMemoryInjection } from '../src/context.js'
+import { buildMemoryInjection, formatMemoryForPrompt } from '../src/context.js'
 
 test('memory injection is bounded to 500 tokens and auditable', () => {
   const memories = Array.from({ length: 50 }, (_, i) => ({ key: `k${i}`, value: '长记忆内容'.repeat(100), source: `source-${i}`, confidence: 1, importance: 1 }))
@@ -9,4 +9,35 @@ test('memory injection is bounded to 500 tokens and auditable', () => {
   assert.equal(pack.audit.tokenLimit, 500)
   assert.equal(pack.audit.selected.length, pack.items.length)
   assert.ok(pack.audit.selected.every((x) => x.source))
+})
+
+test('prompt formatter combines recent and durable memory as readable text under 800 characters', () => {
+  const text = formatMemoryForPrompt({
+    recent: [
+      { role: 'user', body: '最近发生的事 {{不要插值}}', createdAt: '2026-12-06T20:00:00.000Z' },
+      { role: 'assistant', body: '最近的回答', createdAt: '2026-12-06T19:00:00.000Z' },
+    ],
+    durable: [
+      { key: 'home', value: '他住在纽宾凯尚居 hotel', importance: 1, confidence: 1, updatedAt: '2026-12-02T00:00:00.000Z' },
+      { key: 'character', value: '他喜欢的字是守', importance: 0.8, confidence: 1, updatedAt: '2026-12-02T00:00:00.000Z' },
+    ],
+  })
+  assert.ok(text.length <= 800)
+  assert.match(text, /【shouyi 记忆·最近】/)
+  assert.match(text, /【shouyi 记忆·沉淀】/)
+  assert.match(text, /- 12-06 用户：最近发生的事 \{\{不要插值\}\}/)
+  assert.match(text, /- 他住在纽宾凯尚居 hotel/)
+  assert.doesNotMatch(text, /^\s*[\[{]/)
+})
+
+test('prompt formatter is pure and truncates deterministic high-priority items', () => {
+  const durable = Object.freeze([
+    Object.freeze({ key: 'low', value: '低优先级'.repeat(300), importance: 0.1, confidence: 0.2 }),
+    Object.freeze({ key: 'high', value: '高优先级'.repeat(300), importance: 1, confidence: 1 }),
+  ])
+  const text = formatMemoryForPrompt({ durable }, { maxChars: 160 })
+  assert.ok(text.length <= 160)
+  assert.match(text, /高优先级/)
+  assert.doesNotMatch(text, /低优先级/)
+  assert.equal(formatMemoryForPrompt({ recent: [], durable: [] }), '')
 })

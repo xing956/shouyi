@@ -79,6 +79,25 @@ export function searchMessages(db, query, limitOrOptions = 20) {
   }
 }
 
+const ARCHIVE_PROMPT_NOISE = /(^===|\[stderr\]|traceback|exit code)/i
+
+export function listRecentMessages(db, options = {}) {
+  const limit = Math.max(1, Math.min(100, Number(options.limit) || 40))
+  const maxBodyChars = Math.max(1, Number(options.maxBodyChars) || 800)
+  const rows = db.prepare(`
+    SELECT event_id AS eventId, session_id AS sessionId, role, body,
+           created_at AS createdAt, source
+      FROM messages
+     WHERE role IN ('user', 'assistant')
+     ORDER BY created_at DESC, id DESC
+     LIMIT ?
+  `).all(Math.min(1000, limit * 10))
+  return rows.filter((row) => {
+    const body = String(row.body ?? '').trim()
+    return body && body.length <= maxBodyChars && !ARCHIVE_PROMPT_NOISE.test(body)
+  }).slice(0, limit)
+}
+
 export function archiveHealth(db) {
   return db.prepare('SELECT (SELECT count(*) FROM messages) AS messages, (SELECT count(*) FROM messages_fts) AS indexed').get()
 }

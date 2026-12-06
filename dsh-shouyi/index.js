@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, appendFileSync } from 'node:fs'
-import { openArchive, appendMessage, searchMessages, archiveHealth } from './src/archive.js'
+import { openArchive, appendMessage, searchMessages, listRecentMessages, archiveHealth } from './src/archive.js'
 import { putActive, listActive, activeHealth, recallMemory, decayMemory, loadActive } from './src/active.js'
 import { inspectModules } from './src/modules.js'
 import { readPolicy, writePolicy } from './src/policy.js'
@@ -20,7 +20,7 @@ import { createAgentDesktopRunner } from './src/desktop-runner.js'
 import { autonomyTick, executePlannedActivity } from './src/autonomy.js'
 import { readFeatures, setFeature } from './src/features.js'
 import { executeBrowserTask, createCdpBrowserRunner } from './src/browser-runner.js'
-import { buildContextPack, buildMemoryInjection, contextPolicy } from './src/context.js'
+import { buildContextPack, buildMemoryInjection, formatMemoryForPrompt, contextPolicy } from './src/context.js'
 import { searchWorkspace, reconWorkspace } from './src/workspace-context.js'
 import { selectSkills, optimizeContext, discoverSkills } from './src/skill-router.js'
 import { importMemorySources } from './src/memory-import.js'
@@ -36,7 +36,7 @@ export const name = 'dsh-shouyi'
 export const inject = ['tools']
 const lifeState = { paused: false, energy: 'medium', interests: [], recent: [] }
 const budgetState = createBudget({ monthlyTokens: 100000, level: 'medium' })
-const identityPath = join(homedir(), '.dsh', 'shouyi', 'identity.json')
+const defaultIdentityPath = join(homedir(), '.dsh', 'shouyi', 'identity.json')
 const lifePath = join(homedir(), '.dsh', 'shouyi', 'life.json')
 const persistentLife = loadLife(lifePath)
 const connectors = createConnectors(); registerConnector(connectors, { id: 'qq', capabilities: ['receive', 'send'] }); registerConnector(connectors, { id: 'wechat', capabilities: ['receive', 'send'] })
@@ -96,7 +96,7 @@ export function toDshParameters(schema) {
 
 export function apply(ctx, rawConfig = {}) {
   // 2026-12-03 诊断：把真实堆栈写到文件，别再靠猜。
-  const crashPath = join(homedir(), '.dsh', 'shouyi', 'crash.log')
+  const crashPath = rawConfig.crashPath ?? join(homedir(), '.dsh', 'shouyi', 'crash.log')
   const dumpCrash = (where, error) => {
     try {
       mkdirSync(join(crashPath, '..'), { recursive: true })
@@ -127,6 +127,7 @@ function applyInner(ctx, rawConfig, dumpCrash) {
   const persistAutonomy = () => { mkdirSync(join(autonomyPath, '..'), { recursive: true }); const tmp = `${autonomyPath}.tmp-${process.pid}`; writeFileSync(tmp, JSON.stringify({ paused: lifeState.paused, energy: lifeState.energy, recent: lifeState.recent.slice(0, 20), autonomy: lifeState.autonomy }, null, 2) + '\n'); renameSync(tmp, autonomyPath) }
   if (!config.enabled) return
   const db = openArchive(config.archivePath)
+  const identityPath = config.identityPath ?? defaultIdentityPath
   const identity = loadIdentity(identityPath)
   if (!existsSync(identityPath)) updateIdentity(identityPath, identity)
   const videoRunner = createLocalVideoRunner({ binary: config.videoBinary })
@@ -178,15 +179,80 @@ function applyInner(ctx, rawConfig, dumpCrash) {
     collectSignals: config.heartbeatSignals,
     wake: config.wakeBrain,
   })
-  // 2026-12-05：关掉 systemPrompt 注入。
-  // 现象：插件开启后消息发不出去，关掉才能发。
-  // 插件每轮只做两件事——往 system prompt 塞内容、让工具列表多 8 个。
-  // 多几个工具不会让消息发不出去，所以先把"塞内容"整个去掉，只留工具注册。
-  // 原来这段会往每一轮的 system prompt 里写一段 JSON（content 是惰性函数）。
-  // const systemPrompt = ctx.systemPrompt ?? (typeof ctx.get === 'function' ? ctx.get('systemPrompt') : null)
-  // if (features.context !== false && systemPrompt && typeof systemPrompt.section === 'function') {
-  //   try { systemPrompt.section({...}) } catch (error) { ... }
-  // }
+  const promptFibers = new Map()
+  const disposePrompt = (agent) => {
+    const fiber = promptFibers.get(agent)
+    promptFibers.delete(agent)
+    try { fiber?.dispose?.() } catch (error) { dumpCrash('prompt.dispose', error) }
+  }
+  const installPrompt = (agent) => {
+    if (!agent || promptFibers.has(agent) || typeof agent.ctx?.inject !== 'function') return
+    let fiber
+    try {
+      fiber = agent.ctx.inject(['systemPrompt'], (scope) => {
+        const systemPrompt = scope.systemPrompt
+        if (!systemPrompt || typeof systemPrompt.section !== 'function') {
+          scope.logger?.warn?.('[dsh-shouyi] systemPrompt 服务不可用，记忆段未注入。')
+          return
+        }
+        const register = () => systemPrompt.section({
+          name: 'shouyi:memory',
+          order: 100,
+          interpolate: false,
+          text: () => {
+            try {
+              if (features.context === false || features.memory === false || config.activeMemory === false) return ''
+              const recent = config.archive !== false && features.archive !== false
+                ? listRecentMessages(db, { limit: 40, maxBodyChars: 800 })
+                : []
+              const durable = config.activeMemory !== false && features.memory !== false
+                ? loadActive(config.activePath).items
+                : []
+              return formatMemoryForPrompt({ recent, durable }, { maxChars: 800 })
+            } catch (error) {
+              dumpCrash('systemPrompt.text', error)
+              return ''
+            }
+          },
+        })
+        if (typeof scope.effect === 'function') scope.effect(register, 'dsh-shouyi: memory section')
+        else register()
+      })
+    } catch (error) {
+      dumpCrash('prompt.inject', error)
+      ctx.logger?.warn?.(`[dsh-shouyi] prompt injection unavailable: ${error.message}`)
+      return
+    }
+    promptFibers.set(agent, fiber)
+  }
+  const installPrompts = () => {
+    if (features.context === false || features.memory === false || config.activeMemory === false) return
+    if (typeof ctx.inject !== 'function') {
+      ctx.logger?.warn?.('[dsh-shouyi] agents service unavailable, memory section not injected')
+      return
+    }
+    try {
+      ctx.inject(['agents'], (scope) => {
+        const agents = scope.agents
+        if (!agents || typeof agents.list !== 'function') {
+          scope.logger?.warn?.('[dsh-shouyi] agents service unavailable, memory section not injected')
+          return
+        }
+        for (const agent of agents.list()) installPrompt(agent)
+        const created = typeof ctx.on === 'function' ? ctx.on('agent/created', ({ agent }) => installPrompt(agent)) : null
+        const disposed = typeof ctx.on === 'function' ? ctx.on('agent/disposed', ({ agent }) => disposePrompt(agent)) : null
+        if (typeof scope.effect === 'function') scope.effect(() => () => {
+          try { created?.() } catch (error) { dumpCrash('prompt.created-dispose', error) }
+          try { disposed?.() } catch (error) { dumpCrash('prompt.disposed-dispose', error) }
+          for (const agent of promptFibers.keys()) disposePrompt(agent)
+        }, 'dsh-shouyi: memory prompt lifecycle')
+      })
+    } catch (error) {
+      dumpCrash('prompt.agents-inject', error)
+      ctx.logger?.warn?.(`[dsh-shouyi] agent prompt injection unavailable: ${error.message}`)
+    }
+  }
+  installPrompts()
   let closed = false
   const close = () => { if (closed) return; closed = true; db.close() }
   if (typeof ctx.effect === 'function') ctx.effect(() => close)
@@ -223,8 +289,8 @@ function applyInner(ctx, rawConfig, dumpCrash) {
     { name: 'shouyi_energy_level', description: 'Read the current energy-level model limits.', parameters: { type: 'object', properties: { level: { type: 'string' } } }, output: output({ type: 'object' }), execute: (input) => { featureGuard('budget'); if (input?.level) { setBudgetLevel(budgetState, input.level); setEnergyLevel(lifeState, budgetState.level); persistBudget() }; return { level: budgetState.level, config: levelConfig(budgetState.level) } } },
     { name: 'shouyi_life_choose', description: 'Choose one bounded autonomous activity from current interests and energy level.', parameters: { type: 'object', properties: { interests: { type: 'array' }, energy: { type: 'string' } } }, output: output({ type: 'object' }), execute: (input) => { featureGuard('life'); lifeState.interests = Array.isArray(input?.interests) ? input.interests : lifeState.interests; if (input?.energy) setEnergyLevel(lifeState, input.energy); return chooseActivity(lifeState) } },
     { name: 'shouyi_life_finish', description: 'Record the result of a bounded activity.', parameters: { type: 'object', properties: { activity: { type: 'object' }, ok: { type: 'boolean' }, result: {} }, required: ['activity', 'ok'] }, output: output({ type: 'object' }), execute: (input) => { featureGuard('life'); return finishActivity(lifeState, input.activity, { ok: input.ok, value: input.result }) } },
-    { name: 'shouyi_outcome_record', description: 'Record an observable action outcome without assigning an emotion label.', parameters: { type: 'object', properties: { outcome: { type: 'string', enum: ['success', 'partial', 'failure', 'aborted'] }, gap: { type: 'number' }, wantAgain: { type: 'boolean' }, evidence: { type: 'string' } }, required: ['outcome'] }, output: output({ type: 'object' }), execute: (input) => recordOutcome(join(homedir(), '.dsh', 'shouyi', 'outcomes.json'), input) },
-    { name: 'shouyi_outcome_expression', description: 'Derive expression guidance from recent outcome records.', parameters: { type: 'object', properties: {} }, output: output({ type: 'object' }), execute: () => expression(join(homedir(), '.dsh', 'shouyi', 'outcomes.json')) },
+    { name: 'shouyi_outcome_record', description: 'Record an observable action outcome without assigning an emotion label.', parameters: { type: 'object', properties: { outcome: { type: 'string', enum: ['success', 'partial', 'failure', 'aborted'] }, gap: { type: 'number' }, wantAgain: { type: 'boolean' }, evidence: { type: 'string' } }, required: ['outcome'] }, output: output({ type: 'object' }), execute: (input) => recordOutcome(outcomePath, input) },
+    { name: 'shouyi_outcome_expression', description: 'Derive expression guidance from recent outcome records.', parameters: { type: 'object', properties: {} }, output: output({ type: 'object' }), execute: () => expression(outcomePath) },
     { name: 'shouyi_autonomy_tick', description: 'Run one bounded autonomous-life tick; idle periods produce waiting or rest instead of a timer storm.', parameters: { type: 'object', properties: { now: { type: 'number' }, intervalMs: { type: 'number' } } }, output: output({ type: 'object' }), execute: (input) => { featureGuard('life'); const result = autonomyTick(lifeState, input?.now ?? Date.now(), { intervalMs: input?.intervalMs }); persistAutonomy(); return result } },
     { name: 'shouyi_autonomy_execute_local', description: 'Execute one planned activity through a local read-only callback supplied by the host.', parameters: { type: 'object', properties: { activity: { type: 'object' } }, required: ['activity'] }, output: output({ type: 'object' }), execute: (input) => { featureGuard('life'); const result = executePlannedActivity(lifeState, input.activity, () => ({ action: 'local-read', topic: input.activity.topic })); persistAutonomy(); return result } },
     { name: 'shouyi_learning_record', description: 'Record a sourced learning result in the persistent life ledger.', parameters: { type: 'object', properties: { lesson: { type: 'string' }, source: { type: 'string' }, topic: { type: 'string' } }, required: ['lesson'] }, output: output({ type: 'object' }), execute: (input) => { featureGuard('learning'); const item = recordLearning(persistentLife, input); saveLife(lifePath, persistentLife); return item } },
@@ -267,7 +333,7 @@ function applyInner(ctx, rawConfig, dumpCrash) {
   const activeDefs = defs.filter((definition) => { const group = Object.entries(groups).find(([, pattern]) => pattern.test(definition.name))?.[0]; if (coreOnly && !core.has(definition.name)) return false; return !group || modules[group] !== false })
   // 诊断：把第一个工具定义的实际形状落盘，供事后核对。
   try {
-    const samplePath = join(homedir(), '.dsh', 'shouyi', 'tool-def-sample.json')
+    const samplePath = config.toolDefSamplePath ?? join(homedir(), '.dsh', 'shouyi', 'tool-def-sample.json')
     mkdirSync(join(samplePath, '..'), { recursive: true })
     const sample = JSON.stringify(activeDefs[0], (key, value) => (typeof value === 'function' ? '[function]' : value), 2)
     writeFileSync(samplePath, `// 共 ${activeDefs.length} 个工具，下面是第一个的形状\n${sample}\n`)

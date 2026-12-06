@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openArchive, appendMessage, searchMessages } from '../src/archive.js'
+import { openArchive, appendMessage, searchMessages, listRecentMessages } from '../src/archive.js'
 
 test('archives text arrays and deduplicates event ids', () => {
   const dir = mkdtempSync(join(tmpdir(), 'shouyi-'))
@@ -33,4 +33,19 @@ test('archive searches Chinese text through the bounded local path', () => {
   assert.equal(results[0].body, '今天记录了上海的工作安排')
   assert.equal(results.searchPath, 'like')
   db.close()
+})
+
+test('recent archive messages keep conversational text and exclude command noise', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shouyi-recent-'))
+  const db = openArchive(join(dir, 'archive.sqlite'))
+  appendMessage(db, { eventId: 'old', role: 'user', body: '旧消息', createdAt: '2026-12-06T09:00:00.000Z' })
+  appendMessage(db, { eventId: 'assistant', role: 'assistant', body: '保留的回答 {{原样}}', createdAt: '2026-12-06T10:00:00.000Z' })
+  appendMessage(db, { eventId: 'tool', role: 'tool', body: '工具输出不进入提示词', createdAt: '2026-12-06T11:00:00.000Z' })
+  appendMessage(db, { eventId: 'stderr', role: 'assistant', body: '[stderr] 失败输出', createdAt: '2026-12-06T12:00:00.000Z' })
+  appendMessage(db, { eventId: 'command', role: 'user', body: '=== 命令回显', createdAt: '2026-12-06T13:00:00.000Z' })
+  appendMessage(db, { eventId: 'long', role: 'user', body: '长'.repeat(801), createdAt: '2026-12-06T14:00:00.000Z' })
+  const recent = listRecentMessages(db, { limit: 10 })
+  assert.deepEqual(recent.map((item) => item.eventId), ['assistant', 'old'])
+  assert.equal(recent[0].body, '保留的回答 {{原样}}')
+  db.close(); rmSync(dir, { recursive: true, force: true })
 })
