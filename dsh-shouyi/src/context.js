@@ -22,6 +22,11 @@ function terms(query) { return String(query ?? '').toLowerCase().match(/[\p{L}\p
 function relevance(text, queryTerms) { return queryTerms.reduce((score, term) => score + (text.toLowerCase().includes(term) ? 1 : 0), 0) }
 function normalize(value) { return String(value ?? '').replace(/\s+/g, ' ').trim() }
 
+function clipText(value, maxChars) {
+  const text = normalize(value)
+  return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text
+}
+
 function dateLabel(value) {
   const time = Date.parse(value ?? '')
   return Number.isFinite(time) ? new Date(time).toISOString().slice(5, 10) : ''
@@ -61,18 +66,27 @@ export function formatMemoryForPrompt(input = {}, options = {}) {
   const maxChars = Math.min(1400, Math.max(0, Math.floor(Number(options.maxChars ?? 1400))))
   const recentMaxChars = Math.min(1200, Math.max(0, Math.floor(Number(options.recentMaxChars ?? 1200))))
   const durableMaxChars = Math.min(200, Math.max(0, Math.floor(Number(options.durableMaxChars ?? 200))))
+  const durableItemMaxChars = Math.min(60, Math.max(1, Math.floor(Number(options.durableItemMaxChars ?? 60))))
   if (maxChars <= 0) return ''
-  const recent = Array.isArray(input.recent) ? [...input.recent]
-    .map((item) => ({ ...item, body: normalize(item?.body ?? item?.text) }))
-    .filter((item) => item.body)
-    .sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0) || String(a.eventId ?? '').localeCompare(String(b.eventId ?? '')))
-    .map((item) => `${dateLabel(item.createdAt)} ${item.role === 'user' ? '用户' : '守一'}：${item.body}`.trim())
-    : []
+  const recentRounds = Array.isArray(input.recentRounds)
+    ? input.recentRounds
+    : (Array.isArray(input.recent) ? [...input.recent].sort((a, b) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0) || String(a.eventId ?? '').localeCompare(String(b.eventId ?? ''))).map((item) => ({ user: item, assistant: [] })) : [])
+  const recent = recentRounds.map((round) => {
+    const user = round?.user
+    const userText = normalize(user?.body ?? user?.text)
+    if (!userText) return ''
+    const userLine = `${dateLabel(user.createdAt)} 用户：${userText}`.trim()
+    const assistantLines = (Array.isArray(round.assistant) ? round.assistant : [])
+      .map((item) => normalize(item?.body ?? item?.text))
+      .filter(Boolean)
+      .map((text) => `守一：${text}`)
+    return [userLine, ...assistantLines].join('\n- ')
+  }).filter(Boolean)
   const durable = Array.isArray(input.durable) ? [...input.durable]
     .map((item) => ({ ...item, value: normalize(item?.value) }))
     .filter((item) => item.value)
     .sort(compareDurable)
-    .map((item) => item.value)
+    .map((item) => clipText(item.value, durableItemMaxChars))
     : []
   const marker = options.marker === false ? '' : '【shouyi 记忆·'
   const sections = []

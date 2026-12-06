@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openArchive, appendMessage, searchMessages, listRecentMessages } from '../src/archive.js'
+import { openArchive, appendMessage, searchMessages, listRecentMessages, listRecentRounds } from '../src/archive.js'
 
 test('archives text arrays and deduplicates event ids', () => {
   const dir = mkdtempSync(join(tmpdir(), 'shouyi-'))
@@ -66,5 +66,22 @@ test('recent archive query reports sparse filtered results once', () => {
   assert.equal(listRecentMessages(db, options).length, 1)
   assert.equal(listRecentMessages(db, options).length, 1)
   assert.equal(warnings, 1)
+  db.close(); rmSync(dir, { recursive: true, force: true })
+})
+
+test('recent archive rounds pair user messages with following assistant replies', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shouyi-rounds-'))
+  const db = openArchive(join(dir, 'archive.sqlite'))
+  appendMessage(db, { eventId: 'u1', role: 'user', body: '第一轮问题', createdAt: '2026-12-06T10:00:00.000Z' })
+  appendMessage(db, { eventId: 'a1', role: 'assistant', body: '第一轮回答'.repeat(100), createdAt: '2026-12-06T10:01:00.000Z' })
+  appendMessage(db, { eventId: 'a1-short', role: 'assistant', body: '没有。', createdAt: '2026-12-06T10:02:00.000Z' })
+  appendMessage(db, { eventId: 'a1-question', role: 'assistant', body: '？', createdAt: '2026-12-06T10:03:00.000Z' })
+  appendMessage(db, { eventId: 'u2', role: 'user', body: '第二轮问题', createdAt: '2026-12-06T11:00:00.000Z' })
+  appendMessage(db, { eventId: 'a2', role: 'assistant', body: '第二轮回答', createdAt: '2026-12-06T11:01:00.000Z' })
+  const rounds = listRecentRounds(db, { limitRounds: 2, maxUserChars: 200, maxAssistantChars: 200 })
+  assert.deepEqual(rounds.map((round) => round.user.eventId), ['u2', 'u1'])
+  assert.deepEqual(rounds[0].assistant.map((item) => item.eventId), ['a2'])
+  assert.deepEqual(rounds[1].assistant.map((item) => item.eventId), ['a1', 'a1-question'])
+  assert.equal(rounds[1].assistant[0].body.length, 201)
   db.close(); rmSync(dir, { recursive: true, force: true })
 })

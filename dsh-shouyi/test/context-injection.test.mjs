@@ -35,7 +35,7 @@ test('prompt formatter is pure and truncates deterministic high-priority items',
     Object.freeze({ key: 'low', value: '低优先级'.repeat(300), importance: 0.1, confidence: 0.2 }),
     Object.freeze({ key: 'high', value: '高优先级'.repeat(20), importance: 1, confidence: 1 }),
   ])
-  const text = formatMemoryForPrompt({ durable }, { maxChars: 160 })
+  const text = formatMemoryForPrompt({ durable }, { maxChars: 100 })
   assert.ok(text.length <= 160)
   assert.match(text, /高优先级/)
   assert.doesNotMatch(text, /低优先级/)
@@ -63,4 +63,17 @@ test('prompt formatter skips an oversized recent line and continues with later s
   }, { recentMaxChars: 200, durableMaxChars: 200, maxChars: 400 })
   assert.match(text, /短问题/)
   assert.match(text, /跳过/)
+})
+
+test('prompt formatter compresses durable memory entries to 60 characters', () => {
+  const text = formatMemoryForPrompt({ durable: [{ key: 'long', value: '沉淀'.repeat(100), importance: 1, confidence: 1 }] }, { durableMaxChars: 200, maxChars: 200 })
+  const line = text.split('\n').find((item) => item.startsWith('- '))
+  assert.ok(line)
+  assert.ok(line.length <= 63)
+})
+
+test('prompt formatter keeps user text with the paired assistant reply', () => {
+  const text = formatMemoryForPrompt({ recentRounds: [{ user: { body: '用户原话', createdAt: '2026-12-06T20:00:00.000Z' }, assistant: [{ body: '守一回答' }] }] }, { recentMaxChars: 1200, durableMaxChars: 200, maxChars: 1400 })
+  assert.match(text, /用户原话/)
+  assert.match(text, /守一：守一回答/)
 })

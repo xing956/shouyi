@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, appendFileSync, statSync } from 'node:fs'
-import { openArchive, appendMessage, searchMessages, listRecentMessages, archiveHealth } from './src/archive.js'
+import { openArchive, appendMessage, searchMessages, listRecentRounds, archiveHealth } from './src/archive.js'
 import { putActive, listActive, activeHealth, recallMemory, decayMemory, loadActive } from './src/active.js'
 import { inspectModules } from './src/modules.js'
 import { readPolicy, writePolicy } from './src/policy.js'
@@ -193,8 +193,9 @@ function applyInner(ctx, rawConfig, dumpCrash) {
     return items
   }
   const recentQueryOptions = {
-    limit: 40,
-    maxBodyChars: 200,
+    limitRounds: 20,
+    maxUserChars: 200,
+    maxAssistantChars: 200,
     onSparse: ({ requested, returned }) => {
       if (sparseArchiveWarning) return
       sparseArchiveWarning = true
@@ -225,12 +226,12 @@ function applyInner(ctx, rawConfig, dumpCrash) {
             try {
               if (features.context === false) return ''
               const recent = config.archive !== false && features.archive !== false
-                ? listRecentMessages(db, recentQueryOptions)
+                ? listRecentRounds(db, recentQueryOptions)
                 : []
               const durable = config.activeMemory !== false && features.memory !== false
                 ? readDurableMemory()
                 : []
-              return formatMemoryForPrompt({ recent, durable }, { recentMaxChars: 1200, durableMaxChars: 200, maxChars: 1400 })
+              return formatMemoryForPrompt({ recentRounds: recent, durable }, { recentMaxChars: 1200, durableMaxChars: 200, durableItemMaxChars: 60, maxChars: 1400 })
             } catch (error) {
               dumpCrash('systemPrompt.text', error)
               return ''

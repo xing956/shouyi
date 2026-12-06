@@ -87,6 +87,12 @@ function isStructuredOutput(body) {
   try { JSON.parse(body); return true } catch { return false }
 }
 
+function cleanPromptBody(rawBody, maxBodyChars) {
+  const body = String(rawBody ?? '').trim()
+  if (!body || ARCHIVE_PROMPT_NOISE.test(body) || isStructuredOutput(body)) return null
+  return body.length > maxBodyChars ? `${body.slice(0, maxBodyChars)}…` : body
+}
+
 export function listRecentMessages(db, options = {}) {
   const limit = Math.max(1, Math.min(100, Number(options.limit) || 40))
   const maxBodyChars = Math.max(1, Number(options.maxBodyChars) || 800)
@@ -98,18 +104,52 @@ export function listRecentMessages(db, options = {}) {
      ORDER BY created_at DESC, id DESC
      LIMIT ?
   `).all(Math.min(1000, limit * 10))
-  const filtered = rows.filter((row) => {
-    const body = String(row.body ?? '').trim()
-    return body && !ARCHIVE_PROMPT_NOISE.test(body) && !isStructuredOutput(body)
-  }).slice(0, limit).map((row) => {
-    const body = String(row.body ?? '').trim()
-    return body.length > maxBodyChars ? { ...row, body: `${body.slice(0, maxBodyChars)}…` } : { ...row, body }
-  })
+  const filtered = rows.map((row) => ({ ...row, body: cleanPromptBody(row.body, maxBodyChars) })).filter((row) => row.body).slice(0, limit)
   if (filtered.length < Math.min(10, limit) && typeof options.onSparse === 'function' && !sparseReports.has(options)) {
     sparseReports.add(options)
     options.onSparse({ requested: limit, returned: filtered.length })
   }
   return filtered
+}
+
+export function listRecentRounds(db, options = {}) {
+  const limitRounds = Math.max(1, Math.min(50, Number(options.limitRounds) || 20))
+  const maxUserChars = Math.max(1, Number(options.maxUserChars) || 200)
+  const maxAssistantChars = Math.max(1, Number(options.maxAssistantChars) || 200)
+  const users = db.prepare(`
+    SELECT id, event_id AS eventId, session_id AS sessionId, role, body,
+           created_at AS createdAt, source
+      FROM messages
+     WHERE role = 'user'
+     ORDER BY id DESC
+     LIMIT ?
+  `).all(Math.min(500, limitRounds * 10)).map((row) => ({
+    ...row,
+    body: cleanPromptBody(row.body, maxUserChars),
+  })).filter((row) => row.body).slice(0, limitRounds).sort((a, b) => a.id - b.id)
+  if (!users.length) return []
+  const assistants = db.prepare(`
+    SELECT id, event_id AS eventId, session_id AS sessionId, role, body,
+           created_at AS createdAt, source
+      FROM messages
+     WHERE role = 'assistant' AND id > ?
+     ORDER BY id ASC
+     LIMIT 1000
+  `).all(users[0].id).map((row) => ({
+    ...row,
+    body: cleanPromptBody(row.body, maxAssistantChars),
+  })).filter((row) => row.body && (row.body.length > 4 || /[?？]/u.test(row.body)))
+  const rounds = users.map((user, index) => ({ roundId: String(user.eventId), user, assistant: [] }))
+  for (const assistant of assistants) {
+    const index = users.findIndex((user, userIndex) => assistant.id > user.id && (userIndex === users.length - 1 || assistant.id < users[userIndex + 1].id))
+    if (index >= 0) rounds[index].assistant.push(assistant)
+  }
+  const result = rounds.reverse()
+  if (result.length < Math.min(10, limitRounds) && typeof options.onSparse === 'function' && !sparseReports.has(options)) {
+    sparseReports.add(options)
+    options.onSparse({ requested: limitRounds, returned: result.length })
+  }
+  return result
 }
 
 export function archiveHealth(db) {
