@@ -194,7 +194,7 @@ function applyInner(ctx, rawConfig, dumpCrash) {
   }
   const recentQueryOptions = {
     limit: 40,
-    maxBodyChars: 800,
+    maxBodyChars: 200,
     onSparse: ({ requested, returned }) => {
       if (sparseArchiveWarning) return
       sparseArchiveWarning = true

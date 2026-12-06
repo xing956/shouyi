@@ -79,8 +79,13 @@ export function searchMessages(db, query, limitOrOptions = 20) {
   }
 }
 
-const ARCHIVE_PROMPT_NOISE = /(^===|\[stderr\]|traceback|exit code|^time sampled\b|^当前本地时间[:：]|^@\S+\.(?:md|js|mjs|txt|json)(?:\s|$)|^\[(?:schedule reminder|scheduled|心跳))/i
+const ARCHIVE_PROMPT_NOISE = /(^===|\[stderr\]|traceback|exit code|^time sampled\b|^当前本地时间[:：]|^@\S+\.(?:md|js|mjs|txt|json)(?:\s|$)|^\[(?:schedule reminder|scheduled|心跳)|^这是心跳插件素材投递)/i
 const sparseReports = new WeakSet()
+
+function isStructuredOutput(body) {
+  if (!/^[{[]/.test(body)) return false
+  try { JSON.parse(body); return true } catch { return false }
+}
 
 export function listRecentMessages(db, options = {}) {
   const limit = Math.max(1, Math.min(100, Number(options.limit) || 40))
@@ -95,8 +100,11 @@ export function listRecentMessages(db, options = {}) {
   `).all(Math.min(1000, limit * 10))
   const filtered = rows.filter((row) => {
     const body = String(row.body ?? '').trim()
-    return body && body.length <= maxBodyChars && !ARCHIVE_PROMPT_NOISE.test(body)
-  }).slice(0, limit)
+    return body && !ARCHIVE_PROMPT_NOISE.test(body) && !isStructuredOutput(body)
+  }).slice(0, limit).map((row) => {
+    const body = String(row.body ?? '').trim()
+    return body.length > maxBodyChars ? { ...row, body: `${body.slice(0, maxBodyChars)}…` } : { ...row, body }
+  })
   if (filtered.length < Math.min(10, limit) && typeof options.onSparse === 'function' && !sparseReports.has(options)) {
     sparseReports.add(options)
     options.onSparse({ requested: limit, returned: filtered.length })
