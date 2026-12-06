@@ -1,6 +1,9 @@
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000
 const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434/api/generate'
 const DEFAULT_MODEL = 'qwen2.5-7b'
+const DEFAULT_TIMEOUT_MS = 10 * 1000
+const DEFAULT_COOLDOWN_MS = 30 * 60 * 1000
+const DEFAULT_MAX_POSITIVE_PER_DAY = 3
 
 function asDate(value) {
   const date = value instanceof Date ? new Date(value.getTime()) : new Date(value ?? Date.now())
@@ -68,6 +71,67 @@ function normalizeOutput(value) {
   return value === undefined || value === null ? '' : value
 }
 
+function localDateKey(date) {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return year + '-' + month + '-' + day
+}
+
+function clockMinutes(value) {
+  if (typeof value !== 'string') return null
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim())
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  return hours >= 0 && hours < 24 && minutes >= 0 && minutes < 60 ? hours * 60 + minutes : null
+}
+
+function inQuietHours(date, quietHours) {
+  if (!quietHours) return false
+  const start = clockMinutes(Array.isArray(quietHours) ? quietHours[0] : quietHours.start)
+  const end = clockMinutes(Array.isArray(quietHours) ? quietHours[1] : quietHours.end)
+  if (start === null || end === null || start === end) return false
+  const current = date.getHours() * 60 + date.getMinutes()
+  return start < end ? current >= start && current < end : current >= start || current < end
+}
+
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue)
+  if (!value || typeof value !== 'object') return value
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stableValue(value[key])]))
+}
+
+function signalKey(signals) {
+  try { return JSON.stringify(stableValue(signals ?? {})) } catch { return '' }
+}
+
+function timeoutError() {
+  const error = new Error('heartbeat request timed out')
+  error.code = 'HEARTBEAT_TIMEOUT'
+  return error
+}
+
+async function withTimeout(task, timeoutMs, controller) {
+  let timer
+  let timedOut = false
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true
+      try { controller?.abort() } catch {}
+      reject(timeoutError())
+    }, timeoutMs)
+  })
+  try {
+    return await Promise.race([Promise.resolve().then(task), timeout])
+  } catch (error) {
+    if (timedOut) throw timeoutError()
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Create a local, fail-closed heartbeat gate.
  *
@@ -79,6 +143,10 @@ export function createHeartbeat(options = {}) {
   const intervalMs = Number.isFinite(Number(options.intervalMs)) && Number(options.intervalMs) > 0
     ? Number(options.intervalMs)
     : DEFAULT_HEARTBEAT_INTERVAL_MS
+  const timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DEFAULT_TIMEOUT_MS
+  const cooldownMs = Number.isFinite(Number(options.cooldownMs)) && Number(options.cooldownMs) >= 0 ? Number(options.cooldownMs) : DEFAULT_COOLDOWN_MS
+  const maxPositivePerDay = Number.isFinite(Number(options.maxPositivePerDay)) && Number(options.maxPositivePerDay) >= 0 ? Number(options.maxPositivePerDay) : DEFAULT_MAX_POSITIVE_PER_DAY
+  const quietHours = options.quietHours ?? null
   const model = cleanText(options.model) || DEFAULT_MODEL
   const ollamaUrl = cleanText(options.ollamaUrl) || DEFAULT_OLLAMA_URL
   const fetchImpl = options.fetchImpl ?? globalThis.fetch
@@ -96,6 +164,8 @@ export function createHeartbeat(options = {}) {
     timer: null,
     lastTickAt: null,
     lastDecision: null,
+    daily: new Map(),
+    positiveSignals: new Map(),
   }
 
   const currentDate = () => asDate(now())
@@ -113,6 +183,11 @@ export function createHeartbeat(options = {}) {
     if (state.timer && typeof state.timer.unref === 'function') state.timer.unref()
     state.running = true
   }
+  const dailyStats = (date) => {
+    const key = localDateKey(date)
+    if (!state.daily.has(key)) state.daily.set(key, { date: key, ticks: 0, speaks: 0, silent: 0, costCents: 0 })
+    return state.daily.get(key)
+  }
   const saveLedger = async (entry) => {
     if (typeof recordLedger !== 'function') return
     try { await recordLedger(entry) } catch {}
@@ -123,6 +198,8 @@ export function createHeartbeat(options = {}) {
     state.inFlight = true
     const startedAt = currentDate()
     const startedMs = startedAt.getTime()
+    const daily = dailyStats(startedAt)
+    daily.ticks += 1
     let result
     let decision = 'silent'
     let reason = 'invalid-decision'
@@ -130,10 +207,26 @@ export function createHeartbeat(options = {}) {
     let signals = inputSignals
     try {
       if (signals === undefined && collectSignals) {
-        try { signals = await collectSignals(startedAt) } catch {
+        try {
+          signals = await collectSignals(startedAt)
+        } catch {
           reason = 'signal-collection-failed'
           result = { status: 'silent', reason, output }
         }
+      }
+      const resolvedKey = signalKey(signals)
+      if (!result && inQuietHours(startedAt, quietHours)) {
+        reason = 'quiet-hours'
+        result = { status: 'silent', reason, output }
+      }
+      if (!result && daily.speaks >= maxPositivePerDay) {
+        reason = 'daily-limit'
+        result = { status: 'silent', reason, output }
+      }
+      const previousPositiveAt = state.positiveSignals.get(resolvedKey)
+      if (!result && cooldownMs > 0 && previousPositiveAt !== undefined && startedMs - previousPositiveAt < cooldownMs) {
+        reason = 'cooldown'
+        result = { status: 'silent', reason, output }
       }
       if (!result) {
         const prompt = buildPrompt(signals, startedAt)
@@ -141,15 +234,17 @@ export function createHeartbeat(options = {}) {
           reason = 'ollama-unavailable'
           result = { status: 'silent', reason, output }
         } else {
+          const controller = typeof AbortController === 'function' ? new AbortController() : null
           let response
           try {
-            response = await fetchImpl(ollamaUrl, {
+            response = await withTimeout(() => fetchImpl(ollamaUrl, {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ model, prompt, stream: false }),
-            })
-          } catch {
-            reason = 'ollama-unavailable'
+              ...(controller ? { signal: controller.signal } : {}),
+            }), timeoutMs, controller)
+          } catch (error) {
+            reason = error?.code === 'HEARTBEAT_TIMEOUT' ? 'ollama-timeout' : 'ollama-unavailable'
             result = { status: 'silent', reason, output }
           }
           if (!result && (!response || response.ok !== true)) {
@@ -158,8 +253,10 @@ export function createHeartbeat(options = {}) {
           }
           if (!result) {
             let body
-            try { body = await response.json() } catch {
-              reason = 'invalid-decision'
+            try {
+              body = await withTimeout(() => response.json(), timeoutMs, controller)
+            } catch (error) {
+              reason = error?.code === 'HEARTBEAT_TIMEOUT' ? 'ollama-timeout' : 'invalid-decision'
               result = { status: 'silent', reason, output }
             }
             if (!result) {
@@ -176,18 +273,15 @@ export function createHeartbeat(options = {}) {
               } else {
                 decision = 'speak'
                 reason = parsed.reason
-                if (typeof wake === 'function') {
-                  try {
-                    output = normalizeOutput(await wake({ reason, signals: signals ?? {}, at: startedAt.toISOString(), decision: parsed }))
-                    result = { status: 'woken', reason, output }
-                  } catch {
-                    decision = 'silent'
-                    reason = 'wake-failed'
-                    output = ''
-                    result = { status: 'silent', reason, output }
-                  }
-                } else {
+                try {
+                  output = normalizeOutput(await wake({ reason, signals: signals ?? {}, at: startedAt.toISOString(), decision: parsed }))
                   result = { status: 'woken', reason, output }
+                  state.positiveSignals.set(resolvedKey, startedMs)
+                } catch {
+                  decision = 'silent'
+                  reason = 'wake-failed'
+                  output = ''
+                  result = { status: 'silent', reason, output }
                 }
               }
             }
@@ -202,16 +296,19 @@ export function createHeartbeat(options = {}) {
     }
     state.lastTickAt = startedAt.toISOString()
     state.lastDecision = decision
+    if (decision === 'speak') daily.speaks += 1
+    else daily.silent += 1
     await saveLedger({
       at: startedAt.toISOString(),
       model,
       cost: 0,
-      costCents: 0,
+      costCents: daily.costCents,
       decision,
       reason,
       output,
       signals: signals ?? {},
       durationMs: Math.max(0, currentDate().getTime() - startedMs),
+      daily: { ...daily },
     })
     state.inFlight = false
     return result ?? { status: 'silent', reason, output }
@@ -260,8 +357,13 @@ export function createHeartbeat(options = {}) {
         inFlight: state.inFlight,
         intervalMs,
         model,
+        timeoutMs,
+        cooldownMs,
+        maxPositivePerDay,
+        quietHours,
         lastTickAt: state.lastTickAt,
         lastDecision: state.lastDecision,
+        daily: { ...dailyStats(currentDate()) },
       }
     },
   }
@@ -269,4 +371,4 @@ export function createHeartbeat(options = {}) {
   return controller
 }
 
-export { DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_MODEL, DEFAULT_OLLAMA_URL, buildPrompt, parseDecision }
+export { DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_MODEL, DEFAULT_OLLAMA_URL, DEFAULT_TIMEOUT_MS, DEFAULT_COOLDOWN_MS, DEFAULT_MAX_POSITIVE_PER_DAY, buildPrompt, parseDecision, inQuietHours }

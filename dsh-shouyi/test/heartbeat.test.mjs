@@ -20,7 +20,7 @@ function fakeTimer() {
 
 test('heartbeat starts disabled and paused by default', () => {
   const timer = fakeTimer()
-  const heartbeat = createHeartbeat({ setInterval: timer.setInterval, clearInterval: timer.clearInterval })
+  const heartbeat = createHeartbeat({ setInterval: timer.setInterval, clearInterval: timer.clearInterval, now: () => new Date('2026-12-05T00:00:00.000Z') })
 
   assert.deepEqual(heartbeat.status(), {
     enabled: false,
@@ -29,8 +29,13 @@ test('heartbeat starts disabled and paused by default', () => {
     inFlight: false,
     intervalMs: DEFAULT_HEARTBEAT_INTERVAL_MS,
     model: 'qwen2.5-7b',
+    timeoutMs: 10000,
+    cooldownMs: 30 * 60 * 1000,
+    maxPositivePerDay: 3,
+    quietHours: null,
     lastTickAt: null,
     lastDecision: null,
+    daily: { date: '2026-12-05', ticks: 0, speaks: 0, silent: 0, costCents: 0 },
   })
   assert.equal(timer.calls.length, 0)
 })
@@ -128,4 +133,62 @@ test('positive decisions stay silent when no host wake adapter is configured', a
     now: () => new Date('2026-12-05T00:00:00.000Z'),
   })
   assert.deepEqual(await heartbeat.tick({ todos: ['待办到期'] }), { status: 'silent', reason: 'wake-unconfigured', output: '' })
+})
+
+
+test('heartbeat times out a slow Ollama request and stays silent', async () => {
+  const ledger = []
+  const heartbeat = createHeartbeat({
+    timeoutMs: 10,
+    fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+    }),
+    recordLedger: (entry) => ledger.push(entry),
+  })
+  const result = await heartbeat.tick({ value: 'slow' })
+  assert.deepEqual(result, { status: 'silent', reason: 'ollama-timeout', output: '' })
+  assert.equal(ledger[0].reason, 'ollama-timeout')
+})
+
+test('heartbeat suppresses a repeated positive signal during cooldown', async () => {
+  let now = new Date('2026-12-05T10:00:00.000Z')
+  let wakes = 0
+  const heartbeat = createHeartbeat({
+    cooldownMs: 30 * 60 * 1000,
+    fetchImpl: async () => ({ ok: true, async json() { return { response: '{"shouldSpeak":true,"reason":"提醒"}' } } }),
+    wake: () => { wakes += 1; return 'wake' },
+    now: () => now,
+  })
+  assert.equal((await heartbeat.tick({ key: 'same' })).status, 'woken')
+  now = new Date('2026-12-05T10:10:00.000Z')
+  assert.deepEqual(await heartbeat.tick({ key: 'same' }), { status: 'silent', reason: 'cooldown', output: '' })
+  assert.equal(wakes, 1)
+})
+
+test('heartbeat enforces a daily positive decision limit', async () => {
+  let now = new Date('2026-12-05T10:00:00.000Z')
+  let wakes = 0
+  const heartbeat = createHeartbeat({
+    maxPositivePerDay: 1,
+    fetchImpl: async () => ({ ok: true, async json() { return { response: '{"shouldSpeak":true,"reason":"提醒"}' } } }),
+    wake: () => { wakes += 1; return 'wake' },
+    now: () => now,
+  })
+  assert.equal((await heartbeat.tick({ key: 'one' })).status, 'woken')
+  now = new Date('2026-12-05T10:01:00.000Z')
+  assert.deepEqual(await heartbeat.tick({ key: 'two' }), { status: 'silent', reason: 'daily-limit', output: '' })
+  assert.equal(wakes, 1)
+  assert.equal(heartbeat.status().daily.speaks, 1)
+})
+
+test('heartbeat suppresses ticks during configured quiet hours', async () => {
+  let calls = 0
+  const heartbeat = createHeartbeat({
+    quietHours: { start: '22:00', end: '07:00' },
+    fetchImpl: async () => { calls += 1; return { ok: true, async json() { return { response: '{"shouldSpeak":true,"reason":"提醒"}' } } } },
+    now: () => new Date(2026, 11, 5, 23, 0, 0),
+    wake: () => 'wake',
+  })
+  assert.deepEqual(await heartbeat.tick({ key: 'quiet' }), { status: 'silent', reason: 'quiet-hours', output: '' })
+  assert.equal(calls, 0)
 })

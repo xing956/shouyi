@@ -154,8 +154,10 @@ function applyInner(ctx, rawConfig, dumpCrash) {
     videoRunner,
     getPolicy: () => readPolicy(config.policyPath),
     recordOutcome: (entry) => {
-      recordOutcome(outcomePath, entry)
-      appendEmotion(emotionPath, entry)
+      const timestamp = entry.createdAt ?? entry.at ?? new Date().toISOString()
+      const normalized = { ...entry, id: entry.id ?? entry.actionId, at: timestamp, createdAt: timestamp }
+      recordOutcome(outcomePath, normalized)
+      appendEmotion(emotionPath, normalized)
     },
   })
   const heartbeatLedgerPath = config.heartbeatLedgerPath ?? join(homedir(), '.dsh', 'shouyi', 'heartbeat.jsonl')
@@ -167,6 +169,10 @@ function applyInner(ctx, rawConfig, dumpCrash) {
     enabled: config.heartbeatEnabled === true,
     paused: config.heartbeatEnabled !== true,
     intervalMs: config.heartbeatIntervalMs,
+    timeoutMs: config.heartbeatTimeoutMs,
+    cooldownMs: config.heartbeatCooldownMs,
+    maxPositivePerDay: config.heartbeatMaxPositivePerDay,
+    quietHours: config.heartbeatQuietHours,
     model: config.heartbeatModel,
     recordLedger: recordHeartbeat,
     collectSignals: config.heartbeatSignals,
@@ -250,7 +256,7 @@ function applyInner(ctx, rawConfig, dumpCrash) {
     { name: 'shouyi_memory_decay', description: 'Forget low-confidence active memories while preserving their history.', parameters: { type: 'object', properties: {} }, output: output({ type: 'object' }), execute: () => { featureGuard('memory'); return decayMemory(config.activePath) } },
     { name: 'shouyi_memory_list', description: 'List active memory items, optionally filtered.', parameters: { type: 'object', properties: { query: { type: 'string' } } }, output: output({ type: 'array' }), execute: (input) => { featureGuard('memory'); return listActive(config.activePath, input?.query) } },
     { name: 'shouyi_health', description: 'Return Shouyi archive and active-memory health.', parameters: { type: 'object', properties: {} }, output: output({ type: 'object' }), isConcurrencySafe: () => true, execute: () => ({ archive: archiveHealth(db), active: activeHealth(config.activePath), activeMemory: config.activeMemory }) },
-    { name: 'shouyi_brain_memory', description: 'Read or update the Shouyi brain memory through the existing archive and active-memory stores.', parameters: { type: 'object', properties: { operation: { type: 'string', enum: ['remember', 'search', 'list', 'shallow_list', 'promote', 'archive_append', 'archive_search', 'renew', 'decay', 'trash', 'restore', 'purge_trash', 'backup_plan', 'backup_apply', 'persona_write', 'persona_history', 'persona_diff', 'persona_restore', 'ledger_status', 'ledger_append', 'ledger_reset', 'status'] }, payload: { type: 'object', additionalProperties: true } }, required: ['operation'] }, output: output({ type: 'object', additionalProperties: true }), execute: (input) => brainMemory(input) },
+    { name: 'shouyi_brain_memory', description: 'Read or update the Shouyi brain memory through the existing archive and active-memory stores.', parameters: { type: 'object', properties: { operation: { type: 'string', enum: ['remember', 'search', 'list', 'shallow_list', 'promote', 'archive_append', 'archive_search', 'renew', 'decay', 'trash', 'restore', 'purge_trash', 'backup_plan', 'backup_apply', 'persona_write', 'persona_history', 'persona_diff', 'persona_restore', 'ledger_status', 'ledger_append', 'ledger_reset', 'ledger_reconcile', 'status'] }, payload: { type: 'object', additionalProperties: true } }, required: ['operation'] }, output: output({ type: 'object', additionalProperties: true }), execute: (input) => brainMemory(input) },
     { name: 'shouyi_hand_action', description: 'Execute exactly one atomic video, browser, or desktop action and return evidence.', parameters: { type: 'object', properties: { kind: { type: 'string', enum: ['video_frame', 'video_audio', 'browser_snapshot', 'browser_open', 'browser_reload', 'desktop_snapshot', 'desktop_click', 'desktop_type', 'desktop_press', 'clipboard_set'] }, payload: { type: 'object', additionalProperties: true } }, required: ['kind'] }, output: output({ type: 'object', additionalProperties: true }), execute: (input) => handAction(input) },
     { name: 'shouyi_heartbeat_control', description: 'Inspect, pause, resume, or manually tick the local silent heartbeat gate.', parameters: { type: 'object', properties: { operation: { type: 'string', enum: ['status', 'tick', 'pause', 'resume', 'start', 'stop', 'enable', 'disable'] }, signals: { type: 'object', additionalProperties: true } }, required: ['operation'] }, output: output({ type: 'object', additionalProperties: true }), execute: async (input) => { const operation = String(input?.operation ?? 'status'); if (operation === 'status') return heartbeat.status(); if (operation === 'tick') return heartbeat.manualTick(input?.signals); if (operation === 'pause') return heartbeat.pause(); if (operation === 'resume') return heartbeat.resume(); if (operation === 'start') return heartbeat.start(); if (operation === 'stop') return heartbeat.stop(); if (operation === 'enable') return heartbeat.enable(); if (operation === 'disable') return heartbeat.disable(); throw new Error(`unsupported heartbeat operation: ${operation}`) } },
   ]

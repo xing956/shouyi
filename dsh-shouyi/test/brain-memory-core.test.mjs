@@ -75,6 +75,10 @@ test('backup restore defaults to dry-run and real restore snapshots first', () =
   const restored = restoreMemoryBackup(active, backup, { dryRun: false })
   assert.equal(restored.restored, true)
   assert.equal(existsSync(restored.snapshot), true)
+  assert.match(restored.operationId, /^[0-9a-f-]{36}$/)
+  assert.match(restored.backupSha256, /^[0-9a-f]{64}$/)
+  assert.equal(restored.beforeCounts.active, 2)
+  assert.equal(restored.afterCounts.active, 1)
   assert.equal(loadMemory(active).items.length, 1)
 })
 

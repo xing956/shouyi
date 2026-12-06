@@ -18,9 +18,48 @@ function parseLedger(file) {
 }
 
 export function readEmotionLedger(file) { return parseLedger(file) }
+export function reconcileEmotionLedger(emotionFile, outcomesFile) {
+  const ledger = parseLedger(emotionFile)
+  const activeLedger = ledger.filter((entry) => entry?.type !== 'reset' && entry?.outcome !== 'reset' && entry?.id)
+  let outcomes = []
+  if (existsSync(outcomesFile)) {
+    try {
+      const parsed = JSON.parse(readFileSync(outcomesFile, 'utf8'))
+      outcomes = Array.isArray(parsed?.outcomes) ? parsed.outcomes.filter((entry) => entry?.id) : []
+    } catch {}
+  }
+  const ledgerById = new Map(activeLedger.map((entry) => [String(entry.id), entry]))
+  const outcomesById = new Map(outcomes.map((entry) => [String(entry.id), entry]))
+  const missingInEmotion = outcomes.filter((entry) => !ledgerById.has(String(entry.id))).map((entry) => String(entry.id))
+  const missingInOutcomes = activeLedger.filter((entry) => !outcomesById.has(String(entry.id))).map((entry) => String(entry.id))
+  const mismatched = []
+  for (const outcome of outcomes) {
+    const ledgerEntry = ledgerById.get(String(outcome.id))
+    if (!ledgerEntry) continue
+    const fields = []
+    if (String(ledgerEntry.outcome ?? '') !== String(outcome.outcome ?? '')) fields.push('outcome')
+    if (Number(ledgerEntry.gap ?? 0) !== Number(outcome.gap ?? 0)) fields.push('gap')
+    if (Boolean(ledgerEntry.wantAgain) !== Boolean(outcome.wantAgain)) fields.push('wantAgain')
+    if (String(ledgerEntry.evidence ?? '') !== String(outcome.evidence ?? '')) fields.push('evidence')
+    const ledgerAt = String(ledgerEntry.at ?? '')
+    const outcomeAt = String(outcome.createdAt ?? outcome.at ?? '')
+    if (ledgerAt !== outcomeAt) fields.push('time')
+    if (fields.length) mismatched.push({ id: String(outcome.id), fields })
+  }
+  return {
+    consistent: missingInEmotion.length === 0 && missingInOutcomes.length === 0 && mismatched.length === 0,
+    ledgerCount: activeLedger.length,
+    outcomeCount: outcomes.length,
+    ignoredLedgerEntries: ledger.length - activeLedger.length,
+    missingInEmotion,
+    missingInOutcomes,
+    mismatched,
+  }
+}
+
 
 export function appendEmotion(file, entry = {}, at = Date.now()) {
-  const date = asDate(at)
+  const date = asDate(entry.at ?? entry.createdAt ?? at)
   const outcome = String(entry.outcome ?? 'unknown')
   const normalized = {
     id: entry.id ?? randomUUID(),

@@ -1,11 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
 import { loadMemory } from './memory-core.js'
 
 function nowIso(value) {
   const parsed = value instanceof Date ? value : new Date(value ?? Date.now())
   return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString()
 }
+
+function fileSha256(file) { return createHash('sha256').update(readFileSync(file)).digest('hex') }
+function counts(value) { return { active: Array.isArray(value?.items) ? value.items.length : 0, trash: Array.isArray(value?.trash) ? value.trash.length : 0, history: Array.isArray(value?.history) ? value.history.length : 0 } }
 
 function writeJson(file, value) {
   mkdirSync(dirname(file), { recursive: true })
@@ -56,12 +60,16 @@ function mergeActive(current, incoming) {
 export function restoreMemoryBackup(activeFile, backupFile, options = {}) {
   const dryRun = options.dryRun !== false
   const payload = readPayload(backupFile)
+  const operationId = options.operationId ?? randomUUID()
+  const backupSha256 = fileSha256(backupFile)
   const current = loadMemory(activeFile)
   const next = options.merge ? mergeActive(current, payload.active ?? {}) : payload.active
+  const beforeCounts = counts(current)
+  const afterCounts = counts(next)
   const writes = [activeFile]
   if (payload.persona !== undefined && options.personaFile) writes.push(options.personaFile)
   if (payload.emotionLedger !== undefined && options.emotionFile) writes.push(options.emotionFile)
-  if (dryRun) return { dryRun: true, restored: false, writes, snapshot: current, data: next }
+  if (dryRun) return { dryRun: true, restored: false, operationId, backupSha256, writes, snapshot: current, data: next, beforeCounts, afterCounts }
 
   const stamp = Date.now()
   const snapshot = `${activeFile}.snapshot-${stamp}.json`
@@ -80,7 +88,7 @@ export function restoreMemoryBackup(activeFile, backupFile, options = {}) {
   writeJson(activeFile, next)
   if (payload.persona !== undefined && options.personaFile) writeFileSync(options.personaFile, payload.persona, 'utf8')
   if (payload.emotionLedger !== undefined && options.emotionFile) writeFileSync(options.emotionFile, payload.emotionLedger, 'utf8')
-  return { dryRun: false, restored: true, snapshot, snapshots, writes, data: next }
+  return { dryRun: false, restored: true, operationId, backupSha256, snapshot, snapshots, writes, data: next, beforeCounts, afterCounts }
 }
 
 export function mergeMemoryBackup(activeFile, backupFile, options = {}) {

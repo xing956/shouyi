@@ -60,6 +60,7 @@ export function searchMessages(db, query, limitOrOptions = 20) {
   const to = Date.parse(options.to ?? '')
   if (Number.isFinite(from)) { filters.push('m.created_at >= ?'); values.push(new Date(from).toISOString()) }
   if (Number.isFinite(to)) { filters.push('m.created_at <= ?'); values.push(new Date(to).toISOString()) }
+  if (options.source) { filters.push('m.source = ?'); values.push(String(options.source)) }
   const suffix = filters.length ? ' AND ' + filters.join(' AND ') : ''
   try {
     let results

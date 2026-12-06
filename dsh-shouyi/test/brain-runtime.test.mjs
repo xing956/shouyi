@@ -24,6 +24,7 @@ test('plugin exposes brain, atomic hand, and heartbeat interfaces beside legacy 
     policyPath: join(root, 'policy.json'),
     featurePath: join(root, 'features.json'),
     emotionPath: join(root, 'emotion.jsonl'),
+    outcomePath: join(root, 'outcomes.json'),
     profilePath: root,
     desktopRunner: async () => ({ ok: true, evidence: { state: 'snapshot' } }),
   })
@@ -33,7 +34,7 @@ test('plugin exposes brain, atomic hand, and heartbeat interfaces beside legacy 
   assert.equal(memory.ok, true)
   const found = await defs.get('shouyi_brain_memory').execute({ operation: 'search', payload: { query: 'phase-one' } })
   assert.equal(found.ok, true)
-  assert.equal(found.result.length, 1)
+  assert.equal(found.result.items.length, 1)
   await defs.get('shouyi_brain_memory').execute({ operation: 'remember', payload: { key: 'trash-me', value: 'keep me', layer: 'shallow' } })
   await defs.get('shouyi_brain_memory').execute({ operation: 'trash', payload: { key: 'trash-me' } })
   await defs.get('shouyi_brain_memory').execute({ operation: 'remember', payload: { key: 'after-trash', value: 'preserve trash' } })
@@ -42,6 +43,11 @@ test('plugin exposes brain, atomic hand, and heartbeat interfaces beside legacy 
   const hand = await defs.get('shouyi_hand_action').execute({ kind: 'desktop_snapshot', payload: {} })
   assert.equal(hand.ok, true)
   assert.match(readFileSync(join(root, 'emotion.jsonl'), 'utf8'), /\"outcome\":\"success\"/)
+  const outcome = JSON.parse(readFileSync(join(root, 'outcomes.json'), 'utf8')).outcomes[0]
+  const emotion = JSON.parse(readFileSync(join(root, 'emotion.jsonl'), 'utf8').trim())
+  assert.equal(outcome.id, emotion.id)
+  const reconciliation = await defs.get('shouyi_brain_memory').execute({ operation: 'ledger_reconcile' })
+  assert.equal(reconciliation.result.consistent, true)
   const heartbeat = await defs.get('shouyi_heartbeat_control').execute({ operation: 'status' })
   assert.equal(heartbeat.enabled, false)
 

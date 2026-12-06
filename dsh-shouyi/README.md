@@ -22,6 +22,10 @@
 - Brain memory uses the existing `active-memory.json` and `archive.sqlite` stores for salience decay, shallow renewal or promotion, reversible trash, raw archive search, JSON backups, persona history, and append-only emotion records.
 - `shouyi_hand_action` accepts one bounded action at a time and returns evidence. `shouyi_heartbeat_control` is disabled and paused by default, uses local Ollama when enabled, fails closed, and never calls hand actions directly.
 - System-prompt injection remains disabled. Context tools stay available on demand.
+- Brain search defaults to active memory and supports explicit archive or all scopes with time, source, limit, and trace fields.
+- Emotion ledger reconciliation treats `emotion-ledger.jsonl` as the source for derived state and reports differences against the compatibility `outcomes.json` mirror.
+- Heartbeat protection includes a ten-second local request timeout, signal cooldown, daily positive-decision cap, optional quiet hours, and daily counters.
+- `tools/shouyi-migration.mjs` provides read-only inventory, dry-run, timestamped backup, and hash verification without importing or deleting source data.
 
 ## Main tools
 
@@ -49,4 +53,4 @@ The active profile contains only the base/web bundles and `dsh-shouyi`. The pre-
 
 ## Verification
 
-The local suite currently has 85 passing tests. It covers persistence, malformed-data repair, FTS fallback, multi-term memory recall, shared living/work budget accounting, budget persistence, desktop CLI argument mapping, browser plan validation, connector switches, console updates, autonomy, energy-specific context strategies, bounded context packs, filesystem containment, codebase recon caching and Git history, and progressive skill selection.
+The local suite currently has 101 passing tests. It covers persistence, malformed-data repair, FTS fallback, multi-term memory recall, shared living/work budget accounting, budget persistence, desktop CLI argument mapping, browser plan validation, connector switches, console updates, autonomy, energy-specific context strategies, bounded context packs, filesystem containment, codebase recon caching and Git history, and progressive skill selection.
