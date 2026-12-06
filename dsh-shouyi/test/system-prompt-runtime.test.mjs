@@ -107,6 +107,22 @@ test('context and activeMemory switches prevent prompt registration', () => {
   rmSync(root, { recursive: true, force: true })
 })
 
+test('archive and durable memory switches work independently', () => {
+  const root = mkdtempSync(join(tmpdir(), 'shouyi-prompt-independent-'))
+  const archivePath = join(root, 'archive.sqlite'); const activePath = join(root, 'active.json')
+  writeFileSync(join(root, 'features.json'), JSON.stringify({ context: true, memory: false, archive: true }))
+  writeFileSync(activePath, JSON.stringify({ version: 1, items: [{ key: 'durable', value: '沉淀内容' }] }))
+  const db = openArchive(archivePath); appendMessage(db, { eventId: 'archive-only', role: 'user', body: '最近内容', createdAt: '2026-12-06T20:00:00.000Z' }); db.close()
+  const sections = []; const cleanups = []; const agent = createAgent(sections, cleanups); const ctx = createContext(agent, cleanups)
+  apply(ctx, { enabled: true, archivePath, activePath, activeMemory: true, identityPath: join(root, 'identity.json'), crashPath: join(root, 'crash.log'), policyPath: join(root, 'policy.json'), featurePath: join(root, 'features.json'), profilePath: root })
+  const section = sections.find((item) => item.name === 'shouyi:memory')
+  assert.ok(section)
+  assert.match(section.text({ agent }), /最近内容/)
+  assert.doesNotMatch(section.text({ agent }), /沉淀内容/)
+  for (const cleanup of cleanups) cleanup()
+  rmSync(root, { recursive: true, force: true })
+})
+
 test('late agent mount installs once and dispose permits a clean reapply', () => {
   const root = mkdtempSync(join(tmpdir(), 'shouyi-prompt-reapply-'))
   const sections = []; const cleanups = []; const agent = createAgent(sections, cleanups)

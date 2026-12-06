@@ -41,3 +41,15 @@ test('prompt formatter is pure and truncates deterministic high-priority items',
   assert.doesNotMatch(text, /低优先级/)
   assert.equal(formatMemoryForPrompt({ recent: [], durable: [] }), '')
 })
+
+test('prompt formatter prioritizes recent memory with a 600/200 split', () => {
+  const text = formatMemoryForPrompt({
+    recent: Array.from({ length: 10 }, (_, index) => ({ role: 'user', eventId: `recent-${index}`, body: `最近消息${index}${'近'.repeat(100)}`, createdAt: `2026-12-06T20:${String(index).padStart(2, '0')}:00.000Z` })),
+    durable: Array.from({ length: 10 }, (_, index) => ({ key: `durable-${index}`, value: `沉淀记忆${index}${'沉'.repeat(100)}`, importance: 1, confidence: 1 })),
+  })
+  const [recentBlock, durableBlock] = text.split('\n\n')
+  assert.ok(recentBlock.length > 450)
+  assert.ok(recentBlock.length <= 600)
+  assert.ok(durableBlock.length <= 200)
+  assert.ok(text.length <= 800)
+})

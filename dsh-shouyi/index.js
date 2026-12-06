@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, appendFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, appendFileSync, statSync } from 'node:fs'
 import { openArchive, appendMessage, searchMessages, listRecentMessages, archiveHealth } from './src/archive.js'
 import { putActive, listActive, activeHealth, recallMemory, decayMemory, loadActive } from './src/active.js'
 import { inspectModules } from './src/modules.js'
@@ -179,6 +179,28 @@ function applyInner(ctx, rawConfig, dumpCrash) {
     collectSignals: config.heartbeatSignals,
     wake: config.wakeBrain,
   })
+  let durableCache = { signature: null, items: [] }
+  let sparseArchiveWarning = false
+  const readDurableMemory = () => {
+    let signature = 'missing'
+    try {
+      const stat = statSync(config.activePath)
+      signature = `${stat.mtimeMs}:${stat.size}`
+    } catch {}
+    if (durableCache.signature === signature) return durableCache.items
+    const items = loadActive(config.activePath).items
+    durableCache = { signature, items }
+    return items
+  }
+  const recentQueryOptions = {
+    limit: 40,
+    maxBodyChars: 800,
+    onSparse: ({ requested, returned }) => {
+      if (sparseArchiveWarning) return
+      sparseArchiveWarning = true
+      ctx.logger?.warn?.(`[dsh-shouyi] recent archive memory sparse: requested=${requested}, returned=${returned}`)
+    },
+  }
   const promptFibers = new Map()
   const disposePrompt = (agent) => {
     const fiber = promptFibers.get(agent)
@@ -201,12 +223,12 @@ function applyInner(ctx, rawConfig, dumpCrash) {
           interpolate: false,
           text: () => {
             try {
-              if (features.context === false || features.memory === false || config.activeMemory === false) return ''
+              if (features.context === false) return ''
               const recent = config.archive !== false && features.archive !== false
-                ? listRecentMessages(db, { limit: 40, maxBodyChars: 800 })
+                ? listRecentMessages(db, recentQueryOptions)
                 : []
               const durable = config.activeMemory !== false && features.memory !== false
-                ? loadActive(config.activePath).items
+                ? readDurableMemory()
                 : []
               return formatMemoryForPrompt({ recent, durable }, { maxChars: 800 })
             } catch (error) {
@@ -226,7 +248,9 @@ function applyInner(ctx, rawConfig, dumpCrash) {
     promptFibers.set(agent, fiber)
   }
   const installPrompts = () => {
-    if (features.context === false || features.memory === false || config.activeMemory === false) return
+    const archiveAvailable = config.archive !== false && features.archive !== false
+    const durableAvailable = config.activeMemory !== false && features.memory !== false
+    if (features.context === false || (!archiveAvailable && !durableAvailable)) return
     if (typeof ctx.inject !== 'function') {
       ctx.logger?.warn?.('[dsh-shouyi] agents service unavailable, memory section not injected')
       return

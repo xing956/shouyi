@@ -44,8 +44,24 @@ test('recent archive messages keep conversational text and exclude command noise
   appendMessage(db, { eventId: 'stderr', role: 'assistant', body: '[stderr] 失败输出', createdAt: '2026-12-06T12:00:00.000Z' })
   appendMessage(db, { eventId: 'command', role: 'user', body: '=== 命令回显', createdAt: '2026-12-06T13:00:00.000Z' })
   appendMessage(db, { eventId: 'long', role: 'user', body: '长'.repeat(801), createdAt: '2026-12-06T14:00:00.000Z' })
+  appendMessage(db, { eventId: 'sampled', role: 'assistant', body: 'Time sampled while preparing turn 2039, elapsed 20ms', createdAt: '2026-12-06T15:00:00.000Z' })
+  appendMessage(db, { eventId: 'local-time', role: 'assistant', body: '当前本地时间：2026-12-07 06:05（GMT+8）。', createdAt: '2026-12-06T16:00:00.000Z' })
+  appendMessage(db, { eventId: 'path', role: 'assistant', body: '@shouyi\\shouyi清醒迁移实施交接-20261207.md', createdAt: '2026-12-06T17:00:00.000Z' })
+  appendMessage(db, { eventId: 'schedule', role: 'assistant', body: '[SCHEDULE REMINDER BATCH] This is a scheduled message.', createdAt: '2026-12-06T18:00:00.000Z' })
   const recent = listRecentMessages(db, { limit: 10 })
   assert.deepEqual(recent.map((item) => item.eventId), ['assistant', 'old'])
   assert.equal(recent[0].body, '保留的回答 {{原样}}')
+  db.close(); rmSync(dir, { recursive: true, force: true })
+})
+
+test('recent archive query reports sparse filtered results once', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'shouyi-recent-sparse-'))
+  const db = openArchive(join(dir, 'archive.sqlite'))
+  appendMessage(db, { eventId: 'sparse-valid', role: 'user', body: '只有一条真实消息', createdAt: '2026-12-06T10:00:00.000Z' })
+  let warnings = 0
+  const options = { limit: 10, onSparse: () => { warnings += 1 } }
+  assert.equal(listRecentMessages(db, options).length, 1)
+  assert.equal(listRecentMessages(db, options).length, 1)
+  assert.equal(warnings, 1)
   db.close(); rmSync(dir, { recursive: true, force: true })
 })

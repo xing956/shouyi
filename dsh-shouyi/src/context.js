@@ -55,7 +55,7 @@ function renderPromptBlock(title, lines, budget) {
 }
 
 export function formatMemoryForPrompt(input = {}, options = {}) {
-  const maxChars = Math.max(0, Math.floor(Number(options.maxChars ?? 800)))
+  const maxChars = Math.min(800, Math.max(0, Math.floor(Number(options.maxChars ?? 800))))
   if (maxChars <= 0) return ''
   const recent = Array.isArray(input.recent) ? [...input.recent]
     .map((item) => ({ ...item, body: normalize(item?.body ?? item?.text) }))
@@ -77,7 +77,7 @@ export function formatMemoryForPrompt(input = {}, options = {}) {
   const separatorChars = Math.max(0, (sections.length - 1) * 2)
   const budgets = sections.length === 1
     ? [maxChars]
-    : [Math.floor((maxChars - separatorChars) / 2), maxChars - separatorChars - Math.floor((maxChars - separatorChars) / 2)]
+    : [Math.min(600, maxChars - separatorChars), Math.min(200, Math.max(0, maxChars - separatorChars - Math.min(600, maxChars - separatorChars)))]
   const blocks = sections.map((section, index) => renderPromptBlock(section.title, section.lines, budgets[index])).filter(Boolean)
   return blocks.join('\n\n').slice(0, maxChars)
 }
