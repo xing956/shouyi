@@ -40,22 +40,27 @@ function compareDurable(a, b) {
 }
 
 function renderPromptBlock(title, lines, budget) {
-  if (!lines.length || budget <= title.length) return ''
+  if (!lines.length || budget <= title.length) return { text: '', skipped: lines.length }
   let block = title
+  let skipped = 0
   for (const line of lines) {
     const prefix = `${block}\n- `
     const remaining = budget - prefix.length
-    if (remaining <= 0) break
-    const clipped = line.slice(0, remaining)
-    if (!clipped) break
-    block = prefix + clipped
-    if (clipped.length < line.length) break
+    if (remaining <= 0) { skipped += 1; continue }
+    if (line.length > remaining) { skipped += 1; continue }
+    block = prefix + line
   }
-  return block
+  if (skipped > 0) {
+    const footer = `\n- （另有 ${skipped} 条更早对话因预算跳过）`
+    if (block.length + footer.length <= budget) block += footer
+  }
+  return { text: block, skipped }
 }
 
 export function formatMemoryForPrompt(input = {}, options = {}) {
-  const maxChars = Math.min(800, Math.max(0, Math.floor(Number(options.maxChars ?? 800))))
+  const maxChars = Math.min(1400, Math.max(0, Math.floor(Number(options.maxChars ?? 1400))))
+  const recentMaxChars = Math.min(1200, Math.max(0, Math.floor(Number(options.recentMaxChars ?? 1200))))
+  const durableMaxChars = Math.min(200, Math.max(0, Math.floor(Number(options.durableMaxChars ?? 200))))
   if (maxChars <= 0) return ''
   const recent = Array.isArray(input.recent) ? [...input.recent]
     .map((item) => ({ ...item, body: normalize(item?.body ?? item?.text) }))
@@ -76,9 +81,9 @@ export function formatMemoryForPrompt(input = {}, options = {}) {
   if (!sections.length) return ''
   const separatorChars = Math.max(0, (sections.length - 1) * 2)
   const budgets = sections.length === 1
-    ? [maxChars]
-    : [Math.min(600, maxChars - separatorChars), Math.min(200, Math.max(0, maxChars - separatorChars - Math.min(600, maxChars - separatorChars)))]
-  const blocks = sections.map((section, index) => renderPromptBlock(section.title, section.lines, budgets[index])).filter(Boolean)
+    ? [sections[0].title.includes('最近') ? Math.min(recentMaxChars, maxChars) : Math.min(durableMaxChars, maxChars)]
+    : [Math.min(recentMaxChars, maxChars - separatorChars), Math.min(durableMaxChars, Math.max(0, maxChars - separatorChars - Math.min(recentMaxChars, maxChars - separatorChars)))]
+  const blocks = sections.map((section, index) => renderPromptBlock(section.title, section.lines, budgets[index]).text).filter(Boolean)
   return blocks.join('\n\n').slice(0, maxChars)
 }
 

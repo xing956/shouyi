@@ -191,5 +191,5 @@ if (process.argv[1]?.endsWith('conscious-migration-acceptance.mjs')) {
   const out = process.argv.indexOf('--out') >= 0 ? process.argv[process.argv.indexOf('--out') + 1] : null
   const report = runConsciousMigrationAcceptance({ out })
   process.stdout.write(JSON.stringify(report, null, 2) + '\n')
-  process.exitCode = report.section && report.provider.maxChars <= 800 && report.provider.stable && report.provider.sourceHashesUnchanged && report.provider.refreshedIncludesNewArchive ? 0 : 1
+  process.exitCode = report.section && report.provider.maxChars <= 1400 && report.provider.stable && report.provider.sourceHashesUnchanged && report.provider.refreshedIncludesNewArchive ? 0 : 1
 }

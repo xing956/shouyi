@@ -9,7 +9,7 @@ test('isolated conscious migration acceptance keeps both memory layers read-only
   assert.deepEqual(report.section, { name: 'shouyi:memory', order: 100, interpolate: false })
   assert.equal(report.provider.turns, 10)
   assert.equal(report.provider.stable, true)
-  assert.ok(report.provider.maxChars <= 800)
+  assert.ok(report.provider.maxChars <= 1400)
   assert.equal(report.provider.includesRecent, true)
   assert.equal(report.provider.includesDurable, true)
   assert.equal(report.provider.refreshedIncludesNewArchive, true)

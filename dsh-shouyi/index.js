@@ -230,7 +230,7 @@ function applyInner(ctx, rawConfig, dumpCrash) {
               const durable = config.activeMemory !== false && features.memory !== false
                 ? readDurableMemory()
                 : []
-              return formatMemoryForPrompt({ recent, durable }, { maxChars: 800 })
+              return formatMemoryForPrompt({ recent, durable }, { recentMaxChars: 1200, durableMaxChars: 200, maxChars: 1400 })
             } catch (error) {
               dumpCrash('systemPrompt.text', error)
               return ''
