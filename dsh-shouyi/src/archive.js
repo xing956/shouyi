@@ -79,7 +79,7 @@ export function searchMessages(db, query, limitOrOptions = 20) {
   }
 }
 
-const ARCHIVE_PROMPT_NOISE = /(^===|\[stderr\]|traceback|exit code|^time sampled\b|^当前本地时间[:：]|^@\S+\.(?:md|js|mjs|txt|json)(?:\s|$)|^\[(?:schedule reminder|scheduled|心跳)|^这是心跳插件素材投递)/i
+const ARCHIVE_PROMPT_NOISE = /(^===|\[stderr\]|traceback|exit code|^time sampled\b|^当前本地时间[:：]|^@\S+\.(?:md|js|mjs|txt|json)(?:\s|$)|^\[(?:schedule reminder|scheduled|心跳)|^这是心跳插件素材投递|^这是心跳轮次|^你是心跳的)/i
 const sparseReports = new WeakSet()
 
 function isStructuredOutput(body) {

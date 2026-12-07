@@ -50,6 +50,8 @@ test('recent archive messages keep conversational text and exclude command noise
   appendMessage(db, { eventId: 'schedule', role: 'assistant', body: '[SCHEDULE REMINDER BATCH] This is a scheduled message.', createdAt: '2026-12-06T18:00:00.000Z' })
   appendMessage(db, { eventId: 'json', role: 'assistant', body: '{"seed_ids":[],"doing":""}', createdAt: '2026-12-06T19:00:00.000Z' })
   appendMessage(db, { eventId: 'heartbeat-prompt', role: 'user', body: '这是心跳插件素材投递,请你根据当前处境判断要不要开口:……', createdAt: '2026-12-06T20:00:00.000Z' })
+  appendMessage(db, { eventId: 'heartbeat-round', role: 'user', body: '这是心跳轮次的反刍备料环节……', createdAt: '2026-12-06T21:00:00.000Z' })
+  appendMessage(db, { eventId: 'heartbeat-wanderer', role: 'user', body: '你是心跳的闲逛者。用 web_search 搜索……', createdAt: '2026-12-06T22:00:00.000Z' })
   const recent = listRecentMessages(db, { limit: 10, maxBodyChars: 200 })
   assert.deepEqual(recent.map((item) => item.eventId), ['long', 'assistant', 'old'])
   assert.equal(recent[0].body, `${'长'.repeat(200)}…`)
